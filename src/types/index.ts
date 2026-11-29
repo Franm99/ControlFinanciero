@@ -80,6 +80,12 @@ export interface UserSettings {
 
 export type OperationDraft = Omit<Operation, 'id' | 'creation_date'>
 
+/** Fields that can be changed when editing an existing operation. */
+export type OperationChanges = Pick<
+  OperationDraft,
+  'amount' | 'date' | 'category' | 'subcategory' | 'description' | 'source_id' | 'destination_source_id'
+>
+
 export interface OperationFilters {
   from?: string
   to?: string

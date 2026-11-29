@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   ArrowDownLeft,
   ArrowLeft,
@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { CATEGORIES } from '../../data/categories'
 import { useApp } from '../../hooks/useApp'
-import { supportsOperationType, type Operation, type OperationDraft } from '../../types'
+import { isAllowedSource, supportsOperationType, type Operation } from '../../types'
 
 const money = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' })
 const dateFormatter = new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: 'short', year: 'numeric' })
@@ -63,8 +63,21 @@ function Modal({ children, onClose }: { children: React.ReactNode; onClose: () =
 }
 
 function EditOperationDialog({ operation, onClose }: { operation: Operation; onClose: () => void }) {
-  const { updateOperation } = useApp()
+  const { updateOperation, sources, userId } = useApp()
+  const isTransfer = operation.type === 'transfer'
+  const allowedSources = useMemo(
+    () => sources.filter((source) => isAllowedSource(source, userId)),
+    [sources, userId],
+  )
   const [amount, setAmount] = useState(String(operation.amount).replace('.', ','))
+  const [sourceId, setSourceId] = useState(String(operation.source_id))
+  const [destinationId, setDestinationId] = useState(operation.destination_source_id == null ? '' : String(operation.destination_source_id))
+
+  // A transfer can never end in its own source: pick another destination if they collide.
+  useEffect(() => {
+    if (!isTransfer || destinationId !== sourceId) return
+    setDestinationId(String(sources.find((source) => String(source.id) !== sourceId)?.id ?? ''))
+  }, [destinationId, isTransfer, sourceId, sources])
   const [date, setDate] = useState(dateValue(operation.date))
   const [category, setCategory] = useState(operation.category)
   const [subcategory, setSubcategory] = useState(operation.subcategory ?? '')
@@ -78,11 +91,15 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
     event.preventDefault()
     const numericAmount = Number(amount.replace(',', '.'))
     if (!Number.isFinite(numericAmount) || numericAmount <= 0) return setError('Introduce una cantidad mayor que cero.')
+    if (!allowedSources.some((source) => String(source.id) === sourceId)) return setError('Elige una cuenta válida.')
+    if (isTransfer && (!destinationId || destinationId === sourceId)) return setError('Elige una cuenta de destino diferente.')
     setBusy(true)
     setError('')
     try {
       await updateOperation(String(operation.id), {
         amount: numericAmount,
+        source_id: sourceId,
+        destination_source_id: isTransfer ? destinationId : undefined,
         date: new Date(`${date}T12:00:00`).toISOString(),
         category: operation.type === 'transfer' ? operation.category : category,
         subcategory: operation.type === 'transfer' || !subcategory ? undefined : subcategory,
@@ -99,6 +116,10 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
     <div className="mb-5 flex items-center justify-between"><div><p className="text-xs font-bold uppercase tracking-[0.15em] text-moss">Editar</p><h2 className="font-display text-2xl font-extrabold">{TYPE_LABELS[operation.type]}</h2></div><button type="button" onClick={onClose} className="flex h-11 w-11 items-center justify-center rounded-full bg-black/5" aria-label="Cerrar"><X size={21} /></button></div>
     <form onSubmit={submit} className="space-y-4">
       <div><label className="label" htmlFor="edit-amount">Cantidad</label><input id="edit-amount" className="field" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} /></div>
+      <div className={isTransfer ? 'grid grid-cols-2 gap-3' : ''}>
+        <div><label className="label" htmlFor="edit-source">{isTransfer ? 'Cuenta origen' : 'Cuenta'}</label><select id="edit-source" className="field" value={sourceId} onChange={(event) => setSourceId(event.target.value)}>{allowedSources.map((source) => <option key={source.id} value={String(source.id)}>{source.name}</option>)}</select></div>
+        {isTransfer && <div><label className="label" htmlFor="edit-destination">Cuenta destino</label><select id="edit-destination" className="field" value={destinationId} onChange={(event) => setDestinationId(event.target.value)}>{sources.filter((source) => String(source.id) !== sourceId).map((source) => <option key={source.id} value={String(source.id)}>{source.name}</option>)}</select></div>}
+      </div>
       <div><label className="label" htmlFor="edit-date">Fecha</label><input id="edit-date" type="date" className="field" required value={date} onChange={(event) => setDate(event.target.value)} /></div>
       <div className="grid grid-cols-2 gap-3">
         <div><label className="label" htmlFor="edit-category">Categoría</label><select id="edit-category" className="field" disabled={operation.type === 'transfer'} value={category} onChange={(event) => { setCategory(event.target.value); setSubcategory('') }}>{CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>

@@ -3,6 +3,7 @@ import type {
   AppUser,
   AppView,
   Operation,
+  OperationChanges,
   OperationDraft,
   OperationType,
   RecurrentOperation,
@@ -54,7 +55,7 @@ type AppContextValue = {
   navigate: (view: AppView) => void
   startOperation: (type: OperationType) => void
   submitOperation: (draft: OperationDraft, recurrentDraft?: RecurrentOperationDraft) => Promise<void>
-  updateOperation: (id: string, changes: Pick<OperationDraft, 'amount' | 'date' | 'category' | 'subcategory' | 'description'>) => Promise<void>
+  updateOperation: (id: string, changes: OperationChanges) => Promise<void>
   deleteOperation: (id: string) => Promise<void>
   combineOperations: (ids: string[]) => Promise<void>
   toggleRecurrentOperation: (id: string, isActive: boolean) => Promise<void>
@@ -197,10 +198,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return operation
   }
 
-  const updateOperation = async (
-    id: string,
-    changes: Pick<OperationDraft, 'amount' | 'date' | 'category' | 'subcategory' | 'description'>,
-  ) => {
+  const updateOperation = async (id: string, changes: OperationChanges) => {
     const current = assertOwnedOperation(operations.find((operation) => String(operation.id) === String(id)))
     const nextDraft = { ...operationDraft(current), ...changes }
     const updated = isSupabaseConfigured
