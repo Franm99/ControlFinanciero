@@ -1,6 +1,7 @@
 import { ArrowLeft, LogOut, Pause, Play, Repeat2, Save, Trash2, UserRound } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { isAllowedSource } from '../../types'
+import { nextOccurrence } from '../../utils/recurrence'
 import { useApp } from '../../hooks/useApp'
 
 export function SettingsView() {
@@ -99,14 +100,15 @@ export function SettingsView() {
           {recurrentOperations.length === 0 && <p className="rounded-xl bg-black/[0.03] p-4 text-sm text-black/45">No hay operaciones recurrentes.</p>}
           <div className="space-y-3">
             {recurrentOperations.map((operation) => {
-              const source = sources.find((item) => item.id === operation.source_id)
+              const source = sources.find((item) => String(item.id) === String(operation.source_id))
+              const next = operation.is_active ? nextOccurrence(operation) : null
               const frequency = { weekly: 'Semanal', monthly: 'Mensual', yearly: 'Anual' }[operation.frequency]
               return <article key={operation.id} className={`rounded-2xl border p-4 ${operation.is_active ? 'border-black/[0.08]' : 'border-black/[0.04] opacity-60'}`}>
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="font-bold">{operation.description || operation.category}</p>
                     <p className="mt-1 text-sm text-black/45">{frequency} · {source?.name ?? 'Cuenta'} · {operation.amount.toLocaleString('es-ES')} €</p>
-                    <p className="mt-1 text-xs text-black/35">{operation.is_active ? `Próxima: ${new Date(`${operation.start_date}T12:00:00`).toLocaleDateString('es-ES')}` : 'Pausada'}</p>
+                    <p className="mt-1 text-xs text-black/35">{operation.is_active ? (next ? `Próxima: ${next.toLocaleDateString('es-ES')}` : 'Sin próximas fechas') : 'Pausada'}</p>
                   </div>
                   <span className={`rounded-full px-2 py-1 text-[10px] font-bold uppercase tracking-wide ${operation.is_active ? 'bg-sage text-moss' : 'bg-black/[0.06] text-black/45'}`}>{operation.is_active ? 'Activa' : 'Pausada'}</span>
                 </div>

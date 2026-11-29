@@ -175,14 +175,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   const submitOperation = async (draft: OperationDraft, recurrentDraft?: RecurrentOperationDraft) => {
-    const operation = isSupabaseConfigured
-      ? await persistOperation(draft)
-      : { ...draft, id: crypto.randomUUID(), creation_date: new Date().toISOString() }
+    // The recurrent operation is saved first: if it fails, nothing has been registered yet,
+    // so retrying the form can never duplicate the operation.
     const recurrentOperation = recurrentDraft
       ? isSupabaseConfigured
         ? await persistRecurrentOperation(recurrentDraft)
         : { ...recurrentDraft, id: crypto.randomUUID() }
       : null
+
+    let operation: Operation
+    try {
+      operation = isSupabaseConfigured
+        ? await persistOperation(draft)
+        : { ...draft, id: crypto.randomUUID(), creation_date: new Date().toISOString() }
+    } catch (reason) {
+      // Undo the recurrent operation so the form can be retried cleanly.
+      if (recurrentOperation && isSupabaseConfigured) {
+        await removeRecurrentOperation(recurrentOperation.id).catch(() => undefined)
+      }
+      throw reason
+    }
 
     setOperations((current) => [operation, ...current])
     if (recurrentOperation) setRecurrentOperations((current) => [...current, recurrentOperation])

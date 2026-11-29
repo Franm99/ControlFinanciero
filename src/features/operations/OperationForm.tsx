@@ -121,7 +121,8 @@ export function OperationForm() {
           subcategory: operation.subcategory,
           description: operation.description ?? '',
           frequency,
-          start_date: new Date(`${date}T12:00:00`).toISOString(),
+          // Plain calendar date: the database column is a date, no timezone involved.
+          start_date: date,
           is_active: true,
         }
       }

@@ -69,9 +69,11 @@ export interface RecurrentOperation {
   frequency: RecurrentFrequency
   start_date: string
   is_active: boolean
+  /** Last day the database registered this operation automatically (managed by the database). */
+  last_run_date?: string | null
 }
 
-export type RecurrentOperationDraft = Omit<RecurrentOperation, 'id'>
+export type RecurrentOperationDraft = Omit<RecurrentOperation, 'id' | 'last_run_date'>
 
 export interface UserSettings {
   user_id: string
