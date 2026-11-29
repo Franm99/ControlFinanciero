@@ -49,3 +49,25 @@ export function nextOccurrence(operation: RecurrentOperation, today = new Date()
   }
   return null
 }
+
+/**
+ * Dates between `from` and `to` (both inclusive) on which this recurrent operation happens.
+ * `includeStart`: whether start_date itself counts (the app registers it when the operation is
+ * created, so it counts for history but not for future projections).
+ */
+export function occurrencesBetween(
+  operation: RecurrentOperation,
+  from: Date,
+  to: Date,
+  includeStart: boolean,
+): Date[] {
+  const start = parseDate(operation.start_date)
+  const first = includeStart ? start : addDays(start, 1)
+  let date = from > first ? new Date(from.getFullYear(), from.getMonth(), from.getDate()) : first
+  const result: Date[] = []
+  while (date <= to) {
+    if (isDue(operation, date, start)) result.push(date)
+    date = addDays(date, 1)
+  }
+  return result
+}

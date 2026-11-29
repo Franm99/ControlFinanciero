@@ -1,4 +1,4 @@
-import { createContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type {
   AppUser,
   AppView,
@@ -52,6 +52,8 @@ type AppContextValue = {
   userEmail: string | null
   userName: string | null
   authLoading: boolean
+  refreshing: boolean
+  refresh: () => Promise<void>
   navigate: (view: AppView) => void
   startOperation: (type: OperationType) => void
   submitOperation: (draft: OperationDraft, recurrentDraft?: RecurrentOperationDraft) => Promise<void>
@@ -102,6 +104,42 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [userEmail, setUserEmail] = useState<string | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [settings, setSettings] = useState<UserSettings>({ user_id: '', default_source_id: DEMO_SOURCES[0].id })
+  const [refreshing, setRefreshing] = useState(false)
+  const refreshInFlight = useRef(false)
+
+  /** Loads everything from Supabase. Used on login, session restore and refresh. */
+  const loadRemoteData = useCallback(async (currentUserId: string) => {
+    const [remoteSources, remoteOperations, remoteRecurrentOperations, remoteSettings, remoteUsers] = await Promise.all([
+      get_sources(), get_operations(), get_recurrent_operations(), get_user_settings(), get_users(),
+    ])
+    setSources(remoteSources)
+    setOperations(remoteOperations)
+    setRecurrentOperations(remoteRecurrentOperations)
+    setUsers(remoteUsers)
+    setSettings(remoteSettings ?? { user_id: currentUserId, default_source_id: remoteSources[0]?.id ?? '' })
+  }, [])
+
+  /** Reloads data so operations from the other user and from the nightly job show up. */
+  const refresh = useCallback(async () => {
+    if (!isSupabaseConfigured || !userId || refreshInFlight.current) return
+    refreshInFlight.current = true
+    setRefreshing(true)
+    try {
+      await loadRemoteData(userId)
+    } finally {
+      refreshInFlight.current = false
+      setRefreshing(false)
+    }
+  }, [loadRemoteData, userId])
+
+  // Refresh automatically when the app comes back to the foreground (also fires in Capacitor).
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void refresh().catch(() => undefined)
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [refresh])
 
   useEffect(() => {
     async function restoreSession() {
@@ -110,14 +148,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (data.session?.user) {
           setUserId(data.session.user.id)
           setUserEmail(data.session.user.email ?? null)
-          const [remoteSources, remoteOperations, remoteRecurrentOperations, remoteSettings, remoteUsers] = await Promise.all([
-            get_sources(), get_operations(), get_recurrent_operations(), get_user_settings(), get_users(),
-          ])
-          setSources(remoteSources)
-          setOperations(remoteOperations)
-          setRecurrentOperations(remoteRecurrentOperations)
-          setUsers(remoteUsers)
-          if (remoteSettings) setSettings(remoteSettings)
+          await loadRemoteData(data.session.user.id)
         }
       } else {
         const email = localStorage.getItem('household-demo-session')
@@ -149,14 +180,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (!data.user) throw new Error('No se pudo iniciar sesión.')
       setUserId(data.user.id)
       setUserEmail(data.user.email ?? normalizedEmail)
-      const [remoteSources, remoteOperations, remoteRecurrentOperations, remoteSettings, remoteUsers] = await Promise.all([
-        get_sources(), get_operations(), get_recurrent_operations(), get_user_settings(), get_users(),
-      ])
-      setSources(remoteSources)
-      setOperations(remoteOperations)
-      setRecurrentOperations(remoteRecurrentOperations)
-      setUsers(remoteUsers)
-      setSettings(remoteSettings ?? { user_id: data.user.id, default_source_id: remoteSources[0]?.id ?? '' })
+      await loadRemoteData(data.user.id)
     } else {
       localStorage.setItem('household-demo-session', normalizedEmail)
       setUserId(normalizedEmail)
@@ -303,9 +327,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({
     view, selectedType, sources, operations, recurrentOperations, settings, users, userId, userEmail, userName, authLoading,
-    navigate: setView, startOperation, submitOperation, updateOperation, deleteOperation, combineOperations,
+    refreshing, refresh, navigate: setView, startOperation, submitOperation, updateOperation, deleteOperation, combineOperations,
     toggleRecurrentOperation, deleteRecurrentOperation, updateDefaultSource, login, logout,
-  }), [view, selectedType, sources, operations, recurrentOperations, settings, users, userId, userEmail, userName, authLoading])
+  }), [view, selectedType, sources, operations, recurrentOperations, settings, users, userId, userEmail, userName, authLoading, refreshing, refresh])
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>
 }

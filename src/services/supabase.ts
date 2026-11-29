@@ -67,6 +67,7 @@ export async function add_operation(operation: OperationDraft): Promise<Operatio
     p_date: operation.date.slice(0, 10),
     p_description: operation.description ?? null,
     p_created_by: operation.created_by,
+    p_is_one_off: operation.is_one_off ?? false,
   }
   const { data: operationId, error: rpcError } = await supabaseClient.rpc('add_operation', operationData)
   if (rpcError) throw rpcError

@@ -46,6 +46,7 @@ export function OperationForm() {
     users.find((user) => idValue(user.id) === idValue(userId) || user.email === userEmail)?.id ?? users[0]?.id,
   ))
   const [isRecurring, setIsRecurring] = useState(false)
+  const [isOneOff, setIsOneOff] = useState(false)
   const [frequency, setFrequency] = useState<RecurrentFrequency>('monthly')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -107,6 +108,8 @@ export function OperationForm() {
         date: new Date(`${date}T12:00:00`).toISOString(),
         description: description.trim() || undefined,
         created_by: (isShared ? responsible : userId) || responsible || '',
+        // A recurrent operation is by definition not a one-off.
+        is_one_off: type !== 'transfer' && !isRecurring && isOneOff,
       }
 
       let recurrentOperation: RecurrentOperationDraft | undefined
@@ -204,7 +207,17 @@ export function OperationForm() {
           <div className="sm:col-span-2"><label className="label" htmlFor="description">Descripción <span className="normal-case tracking-normal text-black/30">(opcional)</span></label><input id="description" className="field" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Añade una nota rápida" /></div>
         </div>
 
-        <section className="mt-6 rounded-2xl border border-black/[0.08] bg-white p-4">
+        {type !== 'transfer' && !isRecurring && <section className="mt-6 rounded-2xl border border-black/[0.08] bg-white p-4">
+          <label className="flex cursor-pointer items-center justify-between gap-4" htmlFor="is-one-off">
+            <span><span className="block font-semibold">{type === 'expense' ? 'Gasto puntual' : 'Ingreso puntual'}</span><span className="block text-xs text-black/45">Viajes, averías… no cuenta en la previsión</span></span>
+            <span className={`relative h-7 w-12 shrink-0 rounded-full transition ${isOneOff ? 'bg-moss' : 'bg-black/15'}`}>
+              <input id="is-one-off" type="checkbox" className="peer sr-only" checked={isOneOff} onChange={(event) => setIsOneOff(event.target.checked)} />
+              <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${isOneOff ? 'left-6' : 'left-1'}`} />
+            </span>
+          </label>
+        </section>}
+
+        <section className={`${type !== 'transfer' && !isRecurring ? 'mt-3' : 'mt-6'} rounded-2xl border border-black/[0.08] bg-white p-4`}>
           <label className="flex cursor-pointer items-center justify-between gap-4" htmlFor="is-recurring">
             <span className="font-semibold">Hacer la operación recurrente</span>
             <span className={`relative h-7 w-12 rounded-full transition ${isRecurring ? 'bg-moss' : 'bg-black/15'}`}>

@@ -45,6 +45,10 @@ function subcategoryName(categoryId: string, subcategoryId?: string) {
     ?.subcategories.find((subcategory) => subcategory.id === subcategoryId)?.name ?? subcategoryId
 }
 
+function OneOffChip() {
+  return <span className="shrink-0 rounded-full bg-black/[0.06] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-black/50">puntual</span>
+}
+
 function TypeIcon({ operation }: { operation: Operation }) {
   const className = operation.type === 'income'
     ? 'bg-moss/10 text-moss'
@@ -82,6 +86,7 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
   const [category, setCategory] = useState(operation.category)
   const [subcategory, setSubcategory] = useState(operation.subcategory ?? '')
   const [description, setDescription] = useState(operation.description ?? '')
+  const [isOneOff, setIsOneOff] = useState(Boolean(operation.is_one_off))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const availableSubcategories = CATEGORIES.find((item) => item.id === category)?.subcategories
@@ -104,6 +109,7 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
         category: operation.type === 'transfer' ? operation.category : category,
         subcategory: operation.type === 'transfer' || !subcategory ? undefined : subcategory,
         description: description.trim() || undefined,
+        is_one_off: isTransfer ? false : isOneOff,
       })
       onClose()
     } catch (reason) {
@@ -125,6 +131,15 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
         <div><label className="label" htmlFor="edit-category">Categoría</label><select id="edit-category" className="field" disabled={operation.type === 'transfer'} value={category} onChange={(event) => { setCategory(event.target.value); setSubcategory('') }}>{CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
         <div><label className="label" htmlFor="edit-subcategory">Subcategoría</label><select id="edit-subcategory" className="field" disabled={operation.type === 'transfer' || !availableSubcategories.length} value={subcategory} onChange={(event) => setSubcategory(event.target.value)}><option value="">Ninguna</option>{availableSubcategories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
       </div>
+      {!isTransfer && <div className="rounded-2xl border border-black/[0.08] bg-white p-4">
+          <label className="flex cursor-pointer items-center justify-between gap-4" htmlFor="edit-is-one-off">
+            <span><span className="block font-semibold">{operation.type === 'expense' ? 'Gasto puntual' : 'Ingreso puntual'}</span><span className="block text-xs text-black/45">No cuenta en la previsión</span></span>
+            <span className={`relative h-7 w-12 shrink-0 rounded-full transition ${isOneOff ? 'bg-moss' : 'bg-black/15'}`}>
+              <input id="edit-is-one-off" type="checkbox" className="peer sr-only" checked={isOneOff} onChange={(event) => setIsOneOff(event.target.checked)} />
+              <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${isOneOff ? 'left-6' : 'left-1'}`} />
+            </span>
+          </label>
+      </div>}
       <div><label className="label" htmlFor="edit-description">Descripción</label><input id="edit-description" className="field" value={description} onChange={(event) => setDescription(event.target.value)} /></div>
       {error && <p className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-coral">{error}</p>}
       <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-ink px-5 py-4 font-bold text-white disabled:opacity-60">{busy ? <LoaderCircle className="animate-spin" size={20} /> : <><Check size={20} /> Guardar cambios</>}</button>
@@ -173,7 +188,9 @@ export function OperationsView() {
           : new Set([sourceFilter])
     return operations.filter((operation) => {
       const operationDate = dateValue(operation.date)
-      return sourceIds.has(String(operation.source_id))
+      const touchesSource = sourceIds.has(String(operation.source_id))
+        || (operation.destination_source_id != null && sourceIds.has(String(operation.destination_source_id)))
+      return touchesSource
         && (!from || operationDate >= from)
         && (!to || operationDate <= to)
         && (categoryFilter === 'all' || operation.category === categoryFilter)
@@ -285,7 +302,7 @@ export function OperationsView() {
           const chosen = selectedIds.has(String(operation.id))
           return <button type="button" key={operation.id} {...rowEvents(operation)} className={`card flex w-full touch-manipulation select-none items-center gap-3 p-4 text-left transition ${chosen ? 'border-moss bg-moss/5 ring-2 ring-moss/20' : ''}`}>
             {selectionMode && isOwned(operation) ? <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 ${chosen ? 'border-moss bg-moss text-white' : 'border-black/15'}`}>{chosen && <Check size={16} />}</span> : <TypeIcon operation={operation} />}
-            <span className="min-w-0 flex-1"><span className="block truncate font-bold">{operation.description || subcategoryName(operation.category, operation.subcategory)}</span><span className="mt-0.5 block truncate text-xs text-black/45">{dateFormatter.format(new Date(`${dateValue(operation.date)}T12:00:00`))} · {sourceMap.get(String(operation.source_id)) ?? 'Cuenta'} · {userMap.get(String(operation.created_by)) ?? 'Otro usuario'}</span></span>
+            <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-bold">{operation.description || subcategoryName(operation.category, operation.subcategory)}</span>{operation.is_one_off && <OneOffChip />}</span><span className="mt-0.5 block truncate text-xs text-black/45">{dateFormatter.format(new Date(`${dateValue(operation.date)}T12:00:00`))} · {sourceMap.get(String(operation.source_id)) ?? 'Cuenta'} · {userMap.get(String(operation.created_by)) ?? 'Otro usuario'}</span></span>
             <span className={`shrink-0 font-display text-base font-extrabold ${operation.type === 'income' ? 'text-moss' : operation.type === 'expense' ? 'text-coral' : 'text-blue-700'}`}>{operation.type === 'income' ? '+' : operation.type === 'expense' ? '−' : ''}{money.format(operation.amount)}</span>
           </button>
         })}
@@ -294,7 +311,7 @@ export function OperationsView() {
       <section className="card hidden overflow-hidden md:block">
         <table className="w-full border-collapse text-left"><thead><tr className="border-b border-black/[0.06] text-xs uppercase tracking-wider text-black/40"><th className="px-5 py-4">Tipo</th><th className="px-4 py-4">Fecha</th><th className="px-4 py-4">Cuenta</th><th className="px-4 py-4">Categoría</th><th className="px-4 py-4">Descripción</th><th className="px-5 py-4 text-right">Cantidad</th></tr></thead><tbody>{filtered.map((operation) => {
           const chosen = selectedIds.has(String(operation.id))
-          return <tr key={operation.id} {...rowEvents(operation)} className={`cursor-pointer select-none border-b border-black/[0.05] transition last:border-0 hover:bg-black/[0.02] ${chosen ? 'bg-moss/10' : ''}`}><td className="px-5 py-4"><span className="flex items-center gap-3"><TypeIcon operation={operation} /><span className="font-semibold">{TYPE_LABELS[operation.type]}</span></span></td><td className="whitespace-nowrap px-4 py-4 text-sm">{dateFormatter.format(new Date(`${dateValue(operation.date)}T12:00:00`))}</td><td className="px-4 py-4 text-sm">{sourceMap.get(String(operation.source_id))}</td><td className="px-4 py-4 text-sm">{categoryName(operation.category)}<span className="block text-xs text-black/40">{subcategoryName(operation.category, operation.subcategory)}</span></td><td className="max-w-[16rem] truncate px-4 py-4 text-sm">{operation.description || '—'}</td><td className={`whitespace-nowrap px-5 py-4 text-right font-display font-extrabold ${operation.type === 'income' ? 'text-moss' : operation.type === 'expense' ? 'text-coral' : 'text-blue-700'}`}>{operation.type === 'income' ? '+' : operation.type === 'expense' ? '−' : ''}{money.format(operation.amount)}</td></tr>
+          return <tr key={operation.id} {...rowEvents(operation)} className={`cursor-pointer select-none border-b border-black/[0.05] transition last:border-0 hover:bg-black/[0.02] ${chosen ? 'bg-moss/10' : ''}`}><td className="px-5 py-4"><span className="flex items-center gap-3"><TypeIcon operation={operation} /><span className="font-semibold">{TYPE_LABELS[operation.type]}</span></span></td><td className="whitespace-nowrap px-4 py-4 text-sm">{dateFormatter.format(new Date(`${dateValue(operation.date)}T12:00:00`))}</td><td className="px-4 py-4 text-sm">{sourceMap.get(String(operation.source_id))}</td><td className="px-4 py-4 text-sm">{categoryName(operation.category)}<span className="block text-xs text-black/40">{subcategoryName(operation.category, operation.subcategory)}</span></td><td className="max-w-[16rem] px-4 py-4 text-sm"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate">{operation.description || '—'}</span>{operation.is_one_off && <OneOffChip />}</span></td><td className={`whitespace-nowrap px-5 py-4 text-right font-display font-extrabold ${operation.type === 'income' ? 'text-moss' : operation.type === 'expense' ? 'text-coral' : 'text-blue-700'}`}>{operation.type === 'income' ? '+' : operation.type === 'expense' ? '−' : ''}{money.format(operation.amount)}</td></tr>
         })}</tbody></table>
       </section>
 

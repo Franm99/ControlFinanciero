@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react'
-import { BarChart3, List, Plus, Settings, WalletCards } from 'lucide-react'
+import { BarChart3, List, Plus, RefreshCw, Settings, WalletCards } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useApp } from '../../hooks/useApp'
+import { ForecastPanel } from './ForecastPanel'
 import { MonthlyExpensesPanel } from './MonthlyExpensesPanel'
 
 const COLORS = ['#2f6b4f', '#89aa8d', '#d5a85c', '#5376a6', '#bd6c61', '#8c789d']
 const money = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' })
 
 export function Dashboard() {
-  const { sources, operations, navigate, userId } = useApp()
+  const { sources, operations, recurrentOperations, navigate, userId, refresh, refreshing } = useApp()
   const [sourceFilter, setSourceFilter] = useState('all')
 
   const allowed_sources = useMemo(
@@ -35,7 +36,7 @@ export function Dashboard() {
     { title: 'Cuentas personales', total: total_personal, sources: personal_sources, pieData: pieData_personal },
   ]
 
-  const filtered = useMemo(() => {
+  const selectedSourceIds = useMemo(() => {
     const selectedSources = sourceFilter === 'common'
       ? common_sources
       : sourceFilter === 'personal'
@@ -43,22 +44,40 @@ export function Dashboard() {
         : sourceFilter === 'all'
           ? allowed_sources
           : null
-    const selectedSourceIds = new Set(
-      selectedSources?.map((source) => String(source.id)) ?? [sourceFilter],
-    )
+    return new Set(selectedSources?.map((source) => String(source.id)) ?? [sourceFilter])
+  }, [allowed_sources, common_sources, personal_sources, sourceFilter])
 
-    return operations.filter((operation) => (
-      selectedSourceIds.has(String(operation.source_id))
-      || (operation.destination_source_id != null
-        && selectedSourceIds.has(String(operation.destination_source_id)))
-    ))
-  }, [allowed_sources, common_sources, operations, personal_sources, sourceFilter])
+  const filtered = useMemo(() => operations.filter((operation) => (
+    selectedSourceIds.has(String(operation.source_id))
+    || (operation.destination_source_id != null
+      && selectedSourceIds.has(String(operation.destination_source_id)))
+  )), [operations, selectedSourceIds])
+
+  // Forecast inputs, following the same account filter as the rest of the dashboard.
+  const filteredRecurrents = useMemo(
+    () => recurrentOperations.filter((operation) => selectedSourceIds.has(String(operation.source_id))),
+    [recurrentOperations, selectedSourceIds],
+  )
+  const selectedBalance = useMemo(
+    () => sources.filter((source) => selectedSourceIds.has(String(source.id))).reduce((sum, source) => sum + Number(source.balance), 0),
+    [selectedSourceIds, sources],
+  )
+  const historyStart = useMemo(
+    () => operations.reduce<string | null>((first, operation) => {
+      const date = operation.date.slice(0, 10)
+      return first == null || date < first ? date : first
+    }, null),
+    [operations],
+  )
   const monthly = useMemo(() => {
     const formatter = new Intl.DateTimeFormat('es-ES', { month: 'short' })
+    const now = new Date()
     return Array.from({ length: 6 }, (_, index) => {
-      const date = new Date(); date.setMonth(date.getMonth() - (5 - index))
-      const month = date.getMonth(); const year = date.getFullYear()
-      const inMonth = filtered.filter((operation) => { const current = new Date(operation.date); return current.getMonth() === month && current.getFullYear() === year })
+      // Always day 1 of the month: setMonth() on the 31st overflows into the next month.
+      const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1)
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
+      // Compare the stored "YYYY-MM-DD" directly instead of parsing it as a UTC date.
+      const inMonth = filtered.filter((operation) => operation.date.slice(0, 7) === key)
       return { month: formatter.format(date).replace('.', ''), Ingresos: inMonth.filter((item) => item.type === 'income').reduce((sum, item) => sum + item.amount, 0), Gastos: inMonth.filter((item) => item.type === 'expense').reduce((sum, item) => sum + item.amount, 0) }
     })
   }, [filtered])
@@ -66,7 +85,7 @@ export function Dashboard() {
   return (
     <main className="safe-top min-h-screen bg-paper px-5 pb-32">
       <div className="mx-auto max-w-4xl">
-        <header className="flex items-center justify-between gap-3 pb-7 pt-2"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-moss">Panel general</p><h1 className="font-display text-3xl font-extrabold">Vuestra casa</h1></div><button type="button" onClick={() => navigate('operations')} className="flex h-11 items-center justify-center gap-2 rounded-2xl bg-sage px-3 font-bold text-moss" aria-label="Ver operaciones"><List size={21} /><span className="hidden sm:inline">Operaciones</span></button></header>
+        <header className="flex items-center justify-between gap-3 pb-7 pt-2"><div><p className="text-xs font-bold uppercase tracking-[0.18em] text-moss">Panel general</p><h1 className="font-display text-3xl font-extrabold">Vuestra casa</h1></div><div className="flex items-center gap-2"><button type="button" onClick={() => void refresh().catch(() => undefined)} disabled={refreshing} className="flex h-11 w-11 items-center justify-center rounded-2xl bg-white text-moss shadow-card disabled:opacity-60" aria-label="Actualizar datos"><RefreshCw className={refreshing ? 'animate-spin' : ''} size={19} /></button><button type="button" onClick={() => navigate('operations')} className="flex h-11 items-center justify-center gap-2 rounded-2xl bg-sage px-3 font-bold text-moss" aria-label="Ver operaciones"><List size={21} /><span className="hidden sm:inline">Operaciones</span></button></div></header>
 
         <section className="card grid grid-cols-2 divide-x divide-black/[0.06] overflow-hidden">
           {balanceSections.map(({ title, total, sources: sectionSources, pieData }) => (
@@ -108,6 +127,8 @@ export function Dashboard() {
         </section>
 
         <MonthlyExpensesPanel operations={filtered} />
+
+        <ForecastPanel operations={filtered} recurrents={filteredRecurrents} balance={selectedBalance} historyStart={historyStart} />
       </div>
 
       <nav className="safe-bottom fixed bottom-0 left-0 right-0 z-20 border-t border-black/[0.06] bg-white/90 px-5 pt-3 backdrop-blur-xl"><div className="relative mx-auto flex max-w-lg items-center justify-around"><button className="flex flex-col items-center gap-1 text-[11px] font-bold text-moss"><BarChart3 size={21} />Panel</button><button onClick={() => navigate('selector')} className="-mt-8 flex h-16 w-16 items-center justify-center rounded-full bg-ink text-white shadow-xl" aria-label="Nueva operación"><Plus size={30} /></button><button onClick={() => navigate('settings')} className="flex flex-col items-center gap-1 text-[11px] font-bold text-black/35"><Settings size={21} />Ajustes</button></div></nav>

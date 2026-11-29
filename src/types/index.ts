@@ -53,6 +53,8 @@ export interface Operation {
   creation_date: string
   description?: string
   created_by: string
+  /** One-off operation (trip, car repair...): excluded from the forecast. */
+  is_one_off?: boolean
 }
 
 export interface RecurrentOperation {
@@ -85,7 +87,7 @@ export type OperationDraft = Omit<Operation, 'id' | 'creation_date'>
 /** Fields that can be changed when editing an existing operation. */
 export type OperationChanges = Pick<
   OperationDraft,
-  'amount' | 'date' | 'category' | 'subcategory' | 'description' | 'source_id' | 'destination_source_id'
+  'amount' | 'date' | 'category' | 'subcategory' | 'description' | 'source_id' | 'destination_source_id' | 'is_one_off'
 >
 
 export interface OperationFilters {
