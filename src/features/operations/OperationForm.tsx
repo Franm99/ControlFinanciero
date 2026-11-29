@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, CalendarDays, Check, LoaderCircle } from 'lucide-react'
 import { CATEGORIES } from '../../data/categories'
 import { useApp } from '../../hooks/useApp'
-import { supportsOperationType, type OperationDraft, type RecurrentFrequency, type RecurrentOperationDraft } from '../../types'
+import { isAllowedSource, supportsOperationType, type OperationDraft, type RecurrentFrequency, type RecurrentOperationDraft } from '../../types'
 
 const TITLES = { income: 'Nuevo ingreso', expense: 'Nuevo gasto', transfer: 'Nuevo movimiento' }
 const ACCENTS = { income: 'bg-[#2f6b4f]', expense: 'bg-[#c84f45]', transfer: 'bg-[#4868a8]' }
@@ -22,15 +22,22 @@ export function OperationForm() {
 
   // Native select values are strings, so normalize IDs loaded from the API before comparing them.
   const defaultSourceId = idValue(settings.default_source_id)
+  // Only common sources and the user's own ones can be the origin of an operation.
+  const allowedSources = useMemo(
+    () => sources.filter((source) => isAllowedSource(source, userId)),
+    [sources, userId],
+  )
 
   // Define states for every field to fill in the operation form
   const [amount, setAmount] = useState('')
   const [sourceId, setSourceId] = useState(() => (
-    sources.some((source) => idValue(source.id) === defaultSourceId)
+    allowedSources.some((source) => idValue(source.id) === defaultSourceId)
       ? defaultSourceId
-      : idValue(sources[0]?.id)
+      : idValue(allowedSources[0]?.id)
   ))
-  const [destinationId, setDestinationId] = useState('')
+  const [destinationId, setDestinationId] = useState(() => idValue(
+    sources.find((source) => idValue(source.id) !== sourceId)?.id,
+  ))
   const [categoryId, setCategoryId] = useState(type === 'expense' ? 'comun' : 'desconocido')
   const [subcategoryId, setSubcategoryId] = useState(type === 'expense' ? 'comida' : '')
   const [date, setDate] = useState(today())
@@ -45,17 +52,21 @@ export function OperationForm() {
 
   useEffect(() => {
     setSourceId((current) => {
-      if (sources.some((source) => idValue(source.id) === current)) return current
-      if (sources.some((source) => idValue(source.id) === defaultSourceId)) return defaultSourceId
-      return idValue(sources[0]?.id)
+      if (allowedSources.some((source) => idValue(source.id) === current)) return current
+      if (allowedSources.some((source) => idValue(source.id) === defaultSourceId)) return defaultSourceId
+      return idValue(allowedSources[0]?.id)
     })
-  }, [defaultSourceId, sources])
+  }, [allowedSources, defaultSourceId])
 
   useEffect(() => {
-    if (destinationId && (!sources.some((source) => idValue(source.id) === destinationId) || destinationId === sourceId)) {
-      setDestinationId('')
-    }
-  }, [destinationId, sourceId, sources])
+    setDestinationId((current) => {
+      const isValidDestination = current !== sourceId
+        && sources.some((source) => idValue(source.id) === current)
+
+      if (isValidDestination) return current
+      return idValue(sources.find((source) => idValue(source.id) !== sourceId)?.id)
+    })
+  }, [sourceId, sources])
 
   useEffect(() => {
     setResponsible((current) => {
@@ -71,7 +82,7 @@ export function OperationForm() {
     () => category?.subcategories.filter((subcategory) => supportsOperationType(subcategory, type)) ?? [],
     [category, type],
   )
-  const selectedSource = sources.find((source) => idValue(source.id) === sourceId)
+  const selectedSource = allowedSources.find((source) => idValue(source.id) === sourceId)
   const selectedDestination = sources.find((source) => idValue(source.id) === destinationId)
   const isShared = Boolean(selectedSource && !selectedSource.owner)
 
@@ -157,8 +168,7 @@ export function OperationForm() {
               value={sourceId} 
               onChange={(e) => setSourceId(e.target.value)}
             >
-              {sources
-                .filter((source) => source.owner === userId || source.owner == null)
+              {allowedSources
                 .map((source) => (
                   <option key={source.id} value={idValue(source.id)}>
                     {source.name} · {source.balance.toLocaleString('es-ES')} €
@@ -176,6 +186,7 @@ export function OperationForm() {
               value={destinationId} 
               onChange={(e) => setDestinationId(e.target.value)}>
               {sources
+                .filter((source) => idValue(source.id) !== sourceId)
                 .map((source) => (
                   <option key={source.id} value={idValue(source.id)}>
                     {source.name} · {source.balance.toLocaleString('es-ES')} €

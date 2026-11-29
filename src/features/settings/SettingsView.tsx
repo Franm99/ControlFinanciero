@@ -1,5 +1,6 @@
 import { ArrowLeft, LogOut, Pause, Play, Repeat2, Save, Trash2, UserRound } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { isAllowedSource } from '../../types'
 import { useApp } from '../../hooks/useApp'
 
 export function SettingsView() {
@@ -7,6 +8,7 @@ export function SettingsView() {
     sources,
     recurrentOperations,
     settings,
+    userId,
     userEmail,
     navigate,
     updateDefaultSource,
@@ -14,15 +16,39 @@ export function SettingsView() {
     deleteRecurrentOperation,
     logout,
   } = useApp()
-  const [defaultSource, setDefaultSource] = useState(settings.default_source_id)
+  const allowedSources = useMemo(
+    () => sources.filter((source) => isAllowedSource(source, userId)),
+    [sources, userId],
+  )
+  // Fall back to the first allowed source if the saved default is not usable by this user.
+  const initialDefault = (id: string) => (
+    allowedSources.some((source) => String(source.id) === String(id))
+      ? String(id)
+      : String(allowedSources[0]?.id ?? '')
+  )
+  const [defaultSource, setDefaultSource] = useState(() => initialDefault(settings.default_source_id))
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [settingsError, setSettingsError] = useState('')
   const [pendingId, setPendingId] = useState<string | null>(null)
   const [error, setError] = useState('')
 
+  useEffect(() => {
+    setDefaultSource(initialDefault(settings.default_source_id))
+  }, [allowedSources, settings.default_source_id])
+
   const save = async () => {
-    await updateDefaultSource(defaultSource)
-    setSaved(true)
-    window.setTimeout(() => setSaved(false), 1800)
+    setSaving(true)
+    setSettingsError('')
+    try {
+      await updateDefaultSource(defaultSource)
+      setSaved(true)
+      window.setTimeout(() => setSaved(false), 1800)
+    } catch (reason) {
+      setSettingsError(reason instanceof Error ? reason.message : 'No se pudo guardar la cuenta predeterminada.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const toggle = async (id: string, isActive: boolean) => {
@@ -59,8 +85,9 @@ export function SettingsView() {
           <div className="mb-6 flex items-center gap-3 border-b border-black/[0.06] pb-5"><div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sage text-moss"><UserRound size={21} /></div><div><p className="text-xs text-black/40">Sesión iniciada</p><p className="font-semibold">{userEmail}</p></div></div>
           <label className="label" htmlFor="default-source">Cuenta predeterminada</label>
           <p className="mb-3 text-sm text-black/45">La seleccionaremos automáticamente al crear una operación.</p>
-          <select id="default-source" className="field" value={defaultSource} onChange={(e) => setDefaultSource(e.target.value)}>{sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}</select>
-          <button onClick={save} className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-ink px-4 py-3.5 font-bold text-white"><Save size={18} />{saved ? 'Guardado' : 'Guardar cambios'}</button>
+          <select id="default-source" className="field" value={defaultSource} onChange={(e) => setDefaultSource(e.target.value)}>{allowedSources.map((source) => <option key={source.id} value={String(source.id)}>{source.name}</option>)}</select>
+          <button onClick={() => void save()} disabled={saving} className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-ink px-4 py-3.5 font-bold text-white disabled:opacity-60"><Save size={18} />{saving ? 'Guardando…' : saved ? 'Guardado' : 'Guardar cambios'}</button>
+          {settingsError && <p className="mt-3 rounded-xl bg-red-50 p-3 text-sm font-semibold text-coral">{settingsError}</p>}
         </section>
 
         <section className="card mt-5 p-5">

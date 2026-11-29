@@ -10,6 +10,11 @@ export interface Source {
   owner: string
 }
 
+/** A source the user may operate on: common to the household (no owner) or owned by the user. */
+export function isAllowedSource(source: Source, userId: string | null): boolean {
+  return !source.owner || String(source.owner) === String(userId)
+}
+
 export type FinancialOperationType = Exclude<OperationType, 'transfer'>
 export type SubcategoryType = FinancialOperationType | 'both'
 

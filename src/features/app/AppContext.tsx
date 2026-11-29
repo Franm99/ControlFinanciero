@@ -284,8 +284,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateDefaultSource = async (sourceId: string) => {
     const next = { user_id: userId ?? '', default_source_id: sourceId }
-    setSettings(next)
+    // Persist first so the UI never shows a default that was not actually saved.
     if (isSupabaseConfigured) await save_user_settings(next)
+    setSettings(next)
   }
 
   const userName = users.find((user) => user.id === userId || user.email === userEmail)?.name ?? null
