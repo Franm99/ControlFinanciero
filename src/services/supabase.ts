@@ -5,6 +5,7 @@ import type {
   OperationDraft,
   OperationFilters,
   RecurrentOperation,
+  RecurrentOperationChanges,
   RecurrentOperationDraft,
   Source,
   UserSettings,
@@ -131,6 +132,62 @@ export async function get_recurrent_operations(): Promise<RecurrentOperation[]> 
     .order('start_date')
   if (error) throw error
   return data as RecurrentOperation[]
+}
+
+type HouseholdOperationRow = Pick<Operation, 'type' | 'amount' | 'source_id' | 'destination_source_id' | 'category' | 'subcategory' | 'date' | 'is_one_off'>
+type HouseholdRecurrentRow = Pick<RecurrentOperation, 'type' | 'amount' | 'source_id' | 'destination_source_id' | 'category' | 'subcategory' | 'frequency' | 'start_date' | 'is_active' | 'last_run_date' | 'end_date'>
+
+/**
+ * Operations of the other members' personal accounts, without description, author or id.
+ * Only for the household-wide dashboard charts; the history never shows them.
+ */
+export async function get_household_operations(): Promise<Operation[]> {
+  const { data, error } = await client().rpc('get_household_operations')
+  if (error) throw error
+  return ((data ?? []) as HouseholdOperationRow[]).map((row, index) => ({
+    ...row,
+    id: `household-${index}`,
+    source_id: String(row.source_id),
+    destination_source_id: row.destination_source_id == null ? undefined : String(row.destination_source_id),
+    subcategory: row.subcategory ?? undefined,
+    amount: Number(row.amount),
+    creation_date: '',
+    created_by: '',
+  }))
+}
+
+/** Recurrent operations of the other members' personal accounts, without description or author. */
+export async function get_household_recurrent_operations(): Promise<RecurrentOperation[]> {
+  const { data, error } = await client().rpc('get_household_recurrent_operations')
+  if (error) throw error
+  return ((data ?? []) as HouseholdRecurrentRow[]).map((row, index) => ({
+    ...row,
+    id: `household-recurrent-${index}`,
+    user_id: '',
+    description: '',
+    source_id: String(row.source_id),
+    destination_source_id: row.destination_source_id == null ? undefined : String(row.destination_source_id),
+    subcategory: row.subcategory ?? undefined,
+    amount: Number(row.amount),
+  }))
+}
+
+/**
+ * Edits a recurrent operation. The database closes the current version and returns the new
+ * one, which starts on `next_date`.
+ */
+export async function update_recurrent_operation(id: string, changes: RecurrentOperationChanges): Promise<RecurrentOperation> {
+  const { data, error } = await client().rpc('update_recurrent_operation', {
+    p_id: id,
+    p_amount: changes.amount,
+    p_source_id: integerId(changes.source_id, 'La cuenta'),
+    p_destination_source_id: changes.destination_source_id
+      ? integerId(changes.destination_source_id, 'La cuenta de destino')
+      : null,
+    p_next_date: changes.next_date,
+  })
+  if (error) throw error
+  return data as RecurrentOperation
 }
 
 export async function toggle_recurrent_operation(

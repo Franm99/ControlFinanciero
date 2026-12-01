@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { BarChart3, List, Plus, RefreshCw, Settings, WalletCards } from 'lucide-react'
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { CATEGORIES } from '../../data/categories'
 import { useApp } from '../../hooks/useApp'
 import { ForecastPanel } from './ForecastPanel'
 import { MonthlyExpensesPanel } from './MonthlyExpensesPanel'
@@ -9,7 +10,7 @@ const COLORS = ['#2f6b4f', '#89aa8d', '#d5a85c', '#5376a6', '#bd6c61', '#8c789d'
 const money = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' })
 
 export function Dashboard() {
-  const { sources, operations, recurrentOperations, navigate, userId, refresh, refreshing } = useApp()
+  const { sources, operations, recurrentOperations, householdOperations, householdRecurrentOperations, navigate, userId, refresh, refreshing } = useApp()
   const [sourceFilter, setSourceFilter] = useState('all')
 
   const allowed_sources = useMemo(
@@ -53,21 +54,35 @@ export function Dashboard() {
       && selectedSourceIds.has(String(operation.destination_source_id)))
   )), [operations, selectedSourceIds])
 
-  // Forecast inputs, following the same account filter as the rest of the dashboard.
-  const filteredRecurrents = useMemo(
-    () => recurrentOperations.filter((operation) => selectedSourceIds.has(String(operation.source_id))),
-    [recurrentOperations, selectedSourceIds],
+  // "Ingresos vs. gastos", "Este mes" and the forecast. With "Todas las cuentas" they cover every
+  // account of the household (including the other members' personal accounts, anonymised), so
+  // every member sees the same figures. The monthly breakdown by category keeps using `filtered`.
+  const householdView = sourceFilter === 'all'
+  const chartOperations = useMemo(
+    () => householdView ? [...operations, ...householdOperations] : filtered,
+    [filtered, householdOperations, householdView, operations],
   )
-  const selectedBalance = useMemo(
-    () => sources.filter((source) => selectedSourceIds.has(String(source.id))).reduce((sum, source) => sum + Number(source.balance), 0),
-    [selectedSourceIds, sources],
+  const chartRecurrents = useMemo(() => {
+    if (!householdView) return recurrentOperations.filter((operation) => selectedSourceIds.has(String(operation.source_id)))
+    // Other members' recurrent operations come without description: show their category instead.
+    const anonymised = householdRecurrentOperations.map((operation) => ({
+      ...operation,
+      description: CATEGORIES.find((category) => category.id === operation.category)?.name ?? operation.category,
+    }))
+    return [...recurrentOperations, ...anonymised]
+  }, [householdRecurrentOperations, householdView, recurrentOperations, selectedSourceIds])
+  const chartBalance = useMemo(
+    () => sources
+      .filter((source) => householdView || selectedSourceIds.has(String(source.id)))
+      .reduce((sum, source) => sum + Number(source.balance), 0),
+    [householdView, selectedSourceIds, sources],
   )
   const historyStart = useMemo(
-    () => operations.reduce<string | null>((first, operation) => {
+    () => [...operations, ...householdOperations].reduce<string | null>((first, operation) => {
       const date = operation.date.slice(0, 10)
       return first == null || date < first ? date : first
     }, null),
-    [operations],
+    [householdOperations, operations],
   )
   const monthly = useMemo(() => {
     const formatter = new Intl.DateTimeFormat('es-ES', { month: 'short' })
@@ -77,10 +92,10 @@ export function Dashboard() {
       const date = new Date(now.getFullYear(), now.getMonth() - (5 - index), 1)
       const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
       // Compare the stored "YYYY-MM-DD" directly instead of parsing it as a UTC date.
-      const inMonth = filtered.filter((operation) => operation.date.slice(0, 7) === key)
-      return { month: formatter.format(date).replace('.', ''), Ingresos: inMonth.filter((item) => item.type === 'income').reduce((sum, item) => sum + item.amount, 0), Gastos: inMonth.filter((item) => item.type === 'expense').reduce((sum, item) => sum + item.amount, 0) }
+      const inMonth = chartOperations.filter((operation) => operation.date.slice(0, 7) === key)
+      return { month: formatter.format(date).replace('.', ''), Ingresos: inMonth.filter((item) => item.type === 'income').reduce((sum, item) => sum + Number(item.amount), 0), Gastos: inMonth.filter((item) => item.type === 'expense').reduce((sum, item) => sum + Number(item.amount), 0) }
     })
-  }, [filtered])
+  }, [chartOperations])
 
   return (
     <main className="safe-top min-h-screen bg-paper px-5 pb-32">
@@ -104,7 +119,7 @@ export function Dashboard() {
             <div className="mb-5 flex items-start justify-between gap-3">
               <div>
                 <h2 className="font-display text-lg font-extrabold">Ingresos vs. gastos</h2>
-                <p className="text-xs text-black/40">Últimos 6 meses</p>
+                <p className="text-xs text-black/40">Últimos 6 meses{householdView ? ' · toda la casa' : ''}</p>
               </div>
               <select 
                 aria-label="Filtrar por fuente" 
@@ -128,7 +143,7 @@ export function Dashboard() {
 
         <MonthlyExpensesPanel operations={filtered} />
 
-        <ForecastPanel operations={filtered} recurrents={filteredRecurrents} balance={selectedBalance} historyStart={historyStart} />
+        <ForecastPanel operations={chartOperations} recurrents={chartRecurrents} balance={chartBalance} historyStart={historyStart} />
       </div>
 
       <nav className="safe-bottom fixed bottom-0 left-0 right-0 z-20 border-t border-black/[0.06] bg-white/90 px-5 pt-3 backdrop-blur-xl"><div className="relative mx-auto flex max-w-lg items-center justify-around"><button className="flex flex-col items-center gap-1 text-[11px] font-bold text-moss"><BarChart3 size={21} />Panel</button><button onClick={() => navigate('selector')} className="-mt-8 flex h-16 w-16 items-center justify-center rounded-full bg-ink text-white shadow-xl" aria-label="Nueva operación"><Plus size={30} /></button><button onClick={() => navigate('settings')} className="flex flex-col items-center gap-1 text-[11px] font-bold text-black/35"><Settings size={21} />Ajustes</button></div></nav>

@@ -8,31 +8,80 @@ import {
   Filter,
   LoaderCircle,
   Pencil,
+  Rows2,
+  Rows3,
   Trash2,
+  UserRound,
   X,
 } from 'lucide-react'
+import { Modal } from '../../components/Modal'
 import { CATEGORIES } from '../../data/categories'
 import { useApp } from '../../hooks/useApp'
-import { isAllowedSource, supportsOperationType, type Operation } from '../../types'
+import { useBackHandler } from '../../hooks/useBackHandler'
+import { isAllowedSource, supportsOperationType, type Operation, type OperationsViewFilters, type RecurrentFrequency, type RecurrentOperation, type Source } from '../../types'
+import { nextOccurrence } from '../../utils/recurrence'
+import { currentMonthRange, defaultOperationsFilters } from './filters'
 
 const money = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' })
 const dateFormatter = new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: 'short', year: 'numeric' })
 const TYPE_LABELS = { income: 'Ingreso', expense: 'Gasto', transfer: 'Transferencia' }
-
-function localDate(value: Date) {
-  return new Date(value.getTime() - value.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
-}
-
-function currentMonthRange() {
-  const now = new Date()
-  return {
-    from: localDate(new Date(now.getFullYear(), now.getMonth(), 1)),
-    to: localDate(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
-  }
-}
+const nextChargeFormatter = new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
 
 function dateValue(value: string) {
   return value.slice(0, 10)
+}
+
+function numericId(value: string) {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+/** Chronological order: effective date, then registration time, then id. */
+function compareOperations(a: Operation, b: Operation) {
+  return dateValue(a.date).localeCompare(dateValue(b.date))
+    || (a.creation_date ?? '').localeCompare(b.creation_date ?? '')
+    || numericId(String(a.id)) - numericId(String(b.id))
+    || String(a.id).localeCompare(String(b.id))
+}
+
+/** Effect of an operation on the balance of one of the accounts it touches. */
+function balanceEffect(operation: Operation, sourceId: string) {
+  const amount = Number(operation.amount)
+  if (operation.type === 'income') return amount
+  if (operation.type === 'expense') return -amount
+  return String(operation.source_id) === sourceId ? -amount : amount
+}
+
+/**
+ * Balance of every account right after each operation, keyed by operation id and then account id.
+ * It starts from the current balance and undoes operations from the newest to the oldest.
+ */
+function balancesAfterOperations(operations: Operation[], sources: Source[]) {
+  const bySource = new Map<string, Operation[]>()
+  for (const operation of operations) {
+    const touched = [String(operation.source_id)]
+    if (operation.type === 'transfer' && operation.destination_source_id != null) touched.push(String(operation.destination_source_id))
+    for (const sourceId of touched) bySource.set(sourceId, [...(bySource.get(sourceId) ?? []), operation])
+  }
+  const result = new Map<string, Map<string, number>>()
+  for (const source of sources) {
+    const sourceId = String(source.id)
+    const sourceOperations = (bySource.get(sourceId) ?? []).sort((a, b) => compareOperations(b, a))
+    let running = Number(source.balance)
+    for (const operation of sourceOperations) {
+      const operationId = String(operation.id)
+      if (!result.has(operationId)) result.set(operationId, new Map())
+      // "+ 0" turns a rounded -0 into 0, so it is never shown as "-0,00 €".
+      result.get(operationId)!.set(sourceId, Math.round(running * 100) / 100 + 0)
+      running -= balanceEffect(operation, sourceId)
+    }
+  }
+  return result
+}
+
+function sameFilters(a: OperationsViewFilters, b: OperationsViewFilters) {
+  return a.sourceId === b.sourceId && a.from === b.from && a.to === b.to
+    && a.categoryId === b.categoryId && a.subcategoryId === b.subcategoryId
 }
 
 function categoryName(id: string) {
@@ -49,25 +98,28 @@ function OneOffChip() {
   return <span className="shrink-0 rounded-full bg-black/[0.06] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-black/50">puntual</span>
 }
 
-function TypeIcon({ operation }: { operation: Operation }) {
+function amountColor(operation: Operation) {
+  return operation.type === 'income' ? 'text-moss' : operation.type === 'expense' ? 'text-coral' : 'text-blue-700'
+}
+
+function amountSign(operation: Operation) {
+  return operation.type === 'income' ? '+' : operation.type === 'expense' ? '−' : ''
+}
+
+function TypeIcon({ operation, small = false }: { operation: Operation; small?: boolean }) {
   const className = operation.type === 'income'
     ? 'bg-moss/10 text-moss'
     : operation.type === 'expense'
       ? 'bg-coral/10 text-coral'
       : 'bg-blue-50 text-blue-700'
-  return <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${className}`}>
-    {operation.type === 'income' ? <ArrowDownLeft size={20} /> : operation.type === 'expense' ? <ArrowUpRight size={20} /> : <ArrowRightLeft size={20} />}
+  const size = small ? 17 : 20
+  return <span className={`flex shrink-0 items-center justify-center ${small ? 'h-8 w-8 rounded-xl' : 'h-10 w-10 rounded-2xl'} ${className}`}>
+    {operation.type === 'income' ? <ArrowDownLeft size={size} /> : operation.type === 'expense' ? <ArrowUpRight size={size} /> : <ArrowRightLeft size={size} />}
   </span>
 }
 
-function Modal({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
-  return <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/35 p-0 sm:items-center sm:p-5" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-    <div className="safe-bottom max-h-[90vh] w-full overflow-y-auto rounded-t-[2rem] bg-paper p-5 shadow-2xl sm:max-w-lg sm:rounded-[2rem]">{children}</div>
-  </div>
-}
-
 function EditOperationDialog({ operation, onClose }: { operation: Operation; onClose: () => void }) {
-  const { updateOperation, sources, userId } = useApp()
+  const { updateOperation, createRecurrentOperation, recurrentOperations, sources, userId } = useApp()
   const isTransfer = operation.type === 'transfer'
   const allowedSources = useMemo(
     () => sources.filter((source) => isAllowedSource(source, userId)),
@@ -87,8 +139,36 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
   const [subcategory, setSubcategory] = useState(operation.subcategory ?? '')
   const [description, setDescription] = useState(operation.description ?? '')
   const [isOneOff, setIsOneOff] = useState(Boolean(operation.is_one_off))
+  const [isRecurring, setIsRecurring] = useState(false)
+  const [frequency, setFrequency] = useState<RecurrentFrequency>('monthly')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // Set once the operation is saved but its recurrent operation could not be created, so a retry
+  // only creates the recurrent operation.
+  const [operationSaved, setOperationSaved] = useState(false)
+
+  const recurrentDraft = (numericAmount: number): Omit<RecurrentOperation, 'id'> => ({
+    user_id: userId ?? '',
+    type: operation.type,
+    amount: numericAmount,
+    source_id: sourceId,
+    destination_source_id: isTransfer ? destinationId : undefined,
+    category: isTransfer ? operation.category : category,
+    subcategory: isTransfer || !subcategory ? undefined : subcategory,
+    description: description.trim(),
+    frequency,
+    // This operation is the first occurrence: it is already registered on its date.
+    start_date: date,
+    is_active: true,
+    last_run_date: date,
+  })
+  const previewAmount = Number(amount.replace(',', '.'))
+  const nextCharge = isRecurring && date ? nextOccurrence({ ...recurrentDraft(previewAmount), id: 'preview' }) : null
+  // An active recurrent operation that already looks like this one (it may come from it).
+  const similarRecurrent = isRecurring && recurrentOperations.some((item) => (
+    item.is_active && !item.end_date && item.type === operation.type
+    && String(item.source_id) === sourceId && Math.abs(Number(item.amount) - previewAmount) < 0.005
+  ))
   const availableSubcategories = CATEGORIES.find((item) => item.id === category)?.subcategories
     .filter((item) => supportsOperationType(item, operation.type)) ?? []
 
@@ -101,7 +181,7 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
     setBusy(true)
     setError('')
     try {
-      await updateOperation(String(operation.id), {
+      if (!operationSaved) await updateOperation(String(operation.id), {
         amount: numericAmount,
         source_id: sourceId,
         destination_source_id: isTransfer ? destinationId : undefined,
@@ -109,13 +189,26 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
         category: operation.type === 'transfer' ? operation.category : category,
         subcategory: operation.type === 'transfer' || !subcategory ? undefined : subcategory,
         description: description.trim() || undefined,
-        is_one_off: isTransfer ? false : isOneOff,
+        // A recurrent operation is by definition not a one-off.
+        is_one_off: isTransfer || isRecurring ? false : isOneOff,
       })
-      onClose()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'No se pudo actualizar la operación.')
       setBusy(false)
+      return
     }
+    if (isRecurring) {
+      try {
+        const { last_run_date: _lastRun, ...draft } = recurrentDraft(numericAmount)
+        await createRecurrentOperation(draft)
+      } catch (reason) {
+        setOperationSaved(true)
+        setError(`La operación se guardó, pero no se pudo crear la recurrente: ${reason instanceof Error ? reason.message : 'error desconocido'}. Pulsa de nuevo para reintentarlo.`)
+        setBusy(false)
+        return
+      }
+    }
+    onClose()
   }
 
   return <Modal onClose={onClose}>
@@ -131,7 +224,7 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
         <div><label className="label" htmlFor="edit-category">Categoría</label><select id="edit-category" className="field" disabled={operation.type === 'transfer'} value={category} onChange={(event) => { setCategory(event.target.value); setSubcategory('') }}>{CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
         <div><label className="label" htmlFor="edit-subcategory">Subcategoría</label><select id="edit-subcategory" className="field" disabled={operation.type === 'transfer' || !availableSubcategories.length} value={subcategory} onChange={(event) => setSubcategory(event.target.value)}><option value="">Ninguna</option>{availableSubcategories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
       </div>
-      {!isTransfer && <div className="rounded-2xl border border-black/[0.08] bg-white p-4">
+      {!isTransfer && !isRecurring && <div className="rounded-2xl border border-black/[0.08] bg-white p-4">
           <label className="flex cursor-pointer items-center justify-between gap-4" htmlFor="edit-is-one-off">
             <span><span className="block font-semibold">{operation.type === 'expense' ? 'Gasto puntual' : 'Ingreso puntual'}</span><span className="block text-xs text-black/45">No cuenta en la previsión</span></span>
             <span className={`relative h-7 w-12 shrink-0 rounded-full transition ${isOneOff ? 'bg-moss' : 'bg-black/15'}`}>
@@ -141,6 +234,25 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
           </label>
       </div>}
       <div><label className="label" htmlFor="edit-description">Descripción</label><input id="edit-description" className="field" value={description} onChange={(event) => setDescription(event.target.value)} /></div>
+      <div className="rounded-2xl border border-black/[0.08] bg-white p-4">
+        <label className="flex cursor-pointer items-center justify-between gap-4" htmlFor="edit-is-recurring">
+          <span><span className="block font-semibold">Hacer la operación recurrente</span><span className="block text-xs text-black/45">Esta operación será el primer cargo</span></span>
+          <span className={`relative h-7 w-12 shrink-0 rounded-full transition ${isRecurring ? 'bg-moss' : 'bg-black/15'}`}>
+            <input id="edit-is-recurring" type="checkbox" className="peer sr-only" checked={isRecurring} disabled={operationSaved} onChange={(event) => setIsRecurring(event.target.checked)} />
+            <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition ${isRecurring ? 'left-6' : 'left-1'}`} />
+          </span>
+        </label>
+        {isRecurring && <div className="mt-4 border-t border-black/[0.06] pt-4">
+          <label className="label" htmlFor="edit-frequency">Frecuencia</label>
+          <select id="edit-frequency" className="field" value={frequency} onChange={(event) => setFrequency(event.target.value as RecurrentFrequency)}>
+            <option value="monthly">Mensual</option>
+            <option value="weekly">Semanal</option>
+            <option value="yearly">Anual</option>
+          </select>
+          {nextCharge && <p className="mt-2 text-xs text-black/45">Próximo cargo automático: {nextChargeFormatter.format(nextCharge)}</p>}
+          {similarRecurrent && <p className="mt-2 rounded-xl bg-amber-50 p-2.5 text-xs font-semibold text-amber-800">Ya hay una operación recurrente activa con la misma cuenta e importe. Revisa Ajustes para no duplicarla.</p>}
+        </div>}
+      </div>
       {error && <p className="rounded-xl bg-red-50 p-3 text-sm font-semibold text-coral">{error}</p>}
       <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-ink px-5 py-4 font-bold text-white disabled:opacity-60">{busy ? <LoaderCircle className="animate-spin" size={20} /> : <><Check size={20} /> Guardar cambios</>}</button>
     </form>
@@ -148,13 +260,15 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
 }
 
 export function OperationsView() {
-  const { operations, sources, users, userId, navigate, deleteOperation, combineOperations } = useApp()
-  const initialRange = useMemo(currentMonthRange, [])
-  const [sourceFilter, setSourceFilter] = useState('all')
-  const [from, setFrom] = useState(initialRange.from)
-  const [to, setTo] = useState(initialRange.to)
-  const [categoryFilter, setCategoryFilter] = useState('all')
-  const [subcategoryFilter, setSubcategoryFilter] = useState('all')
+  const {
+    operations, sources, users, userId, navigate, deleteOperation, combineOperations,
+    operationsFilters, setOperationsFilters, operationsDisplay, setOperationsDisplay,
+  } = useApp()
+  const monthRange = useMemo(currentMonthRange, [])
+  const { sourceId: sourceFilter, from, to, categoryId: categoryFilter, subcategoryId: subcategoryFilter } = operationsFilters
+  const updateFilters = (changes: Partial<OperationsViewFilters>) => setOperationsFilters((current) => ({ ...current, ...changes }))
+  const filtersActive = !sameFilters(operationsFilters, defaultOperationsFilters())
+  const detailed = operationsDisplay === 'detailed'
   const [showFilters, setShowFilters] = useState(false)
   const [actionOperation, setActionOperation] = useState<Operation | null>(null)
   const [editOperation, setEditOperation] = useState<Operation | null>(null)
@@ -172,6 +286,10 @@ export function OperationsView() {
   const sourceMap = useMemo(() => new Map(sources.map((source) => [String(source.id), source.name])), [sources])
   const userMap = useMemo(() => new Map(users.map((user) => [String(user.id), user.name])), [users])
   const selected = useMemo(() => operations.filter((operation) => selectedIds.has(String(operation.id))), [operations, selectedIds])
+  const balancesAfter = useMemo(() => balancesAfterOperations(operations, sources), [operations, sources])
+  const balanceAfter = (operation: Operation, sourceId?: string | null) => (
+    sourceId == null ? undefined : balancesAfter.get(String(operation.id))?.get(String(sourceId))
+  )
 
   const subcategoryOptions = useMemo(() => {
     if (categoryFilter === 'all') return CATEGORIES.flatMap((category) => category.subcategories)
@@ -195,7 +313,7 @@ export function OperationsView() {
         && (!to || operationDate <= to)
         && (categoryFilter === 'all' || operation.category === categoryFilter)
         && (subcategoryFilter === 'all' || operation.subcategory === subcategoryFilter)
-    }).sort((a, b) => b.date.localeCompare(a.date) || String(b.id).localeCompare(String(a.id)))
+    }).sort((a, b) => compareOperations(b, a))
   }, [allowedSources, categoryFilter, commonSources, from, operations, personalSources, sourceFilter, subcategoryFilter, to])
 
   const combinationTotal = useMemo(() => selected.reduce((sum, operation) => (
@@ -220,6 +338,16 @@ export function OperationsView() {
   }, [selected, userId])
 
   const selectionMode = selectedIds.size > 0
+
+  // Android back button: close whatever is open before leaving the view.
+  useBackHandler(() => {
+    if (editOperation) { setEditOperation(null); return true }
+    if (deleteTarget) { if (!busy) setDeleteTarget(null); return true }
+    if (confirmCombine) { if (!busy) setConfirmCombine(false); return true }
+    if (actionOperation) { setActionOperation(null); return true }
+    if (selectedIds.size) { setSelectedIds(new Set()); return true }
+    return false
+  })
   const isOwned = (operation: Operation) => String(operation.created_by) === String(userId)
   const toggleSelection = (operation: Operation) => {
     if (!isOwned(operation)) return
@@ -284,34 +412,60 @@ export function OperationsView() {
       <header className="flex items-center gap-3 pb-5 pt-1">
         <button type="button" onClick={() => navigate('dashboard')} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white shadow-card" aria-label="Volver al panel"><ArrowLeft size={21} /></button>
         <div className="min-w-0 flex-1"><p className="text-xs font-bold uppercase tracking-[0.18em] text-moss">Historial</p><h1 className="font-display text-3xl font-extrabold">Operaciones</h1></div>
-        <button type="button" onClick={() => setShowFilters((current) => !current)} className={`flex h-11 items-center gap-2 rounded-2xl px-4 text-sm font-bold ${showFilters ? 'bg-ink text-white' : 'bg-white shadow-card'}`}><Filter size={18} /><span className="hidden sm:inline">Filtros</span></button>
+        <button type="button" onClick={() => setOperationsDisplay(detailed ? 'compact' : 'detailed')} className="flex h-11 items-center gap-2 rounded-2xl bg-white px-3.5 text-sm font-bold shadow-card" aria-label={detailed ? 'Cambiar a formato compacto' : 'Cambiar a formato detallado'} title={detailed ? 'Formato detallado' : 'Formato compacto'}>{detailed ? <Rows2 size={18} /> : <Rows3 size={18} />}<span className="hidden sm:inline">{detailed ? 'Detallado' : 'Compacto'}</span></button>
+        <button type="button" onClick={() => setShowFilters((current) => !current)} className={`relative flex h-11 items-center gap-2 rounded-2xl px-4 text-sm font-bold ${showFilters ? 'bg-ink text-white' : 'bg-white shadow-card'}`} aria-label="Filtros"><Filter size={18} /><span className="hidden sm:inline">Filtros</span>{filtersActive && <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-coral" />}</button>
       </header>
 
       {showFilters && <section className="card mb-5 grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-5">
-        <div><label className="label" htmlFor="filter-source">Fuente</label><select id="filter-source" className="field" value={sourceFilter} onChange={(event) => setSourceFilter(event.target.value)}><option value="all">Todas las cuentas</option><option value="common">Cuentas comunes</option><option value="personal">Cuentas personales</option>{allowedSources.map((source) => <option key={source.id} value={String(source.id)}>{source.name}</option>)}</select></div>
-        <div><label className="label" htmlFor="filter-from">Desde</label><input id="filter-from" type="date" className="field" value={from} max={to || undefined} onChange={(event) => setFrom(event.target.value)} /></div>
-        <div><label className="label" htmlFor="filter-to">Hasta</label><input id="filter-to" type="date" className="field" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} /></div>
-        <div><label className="label" htmlFor="filter-category">Categoría</label><select id="filter-category" className="field" value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setSubcategoryFilter('all') }}><option value="all">Todas</option>{CATEGORIES.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
-        <div><label className="label" htmlFor="filter-subcategory">Subcategoría</label><select id="filter-subcategory" className="field" value={subcategoryFilter} onChange={(event) => setSubcategoryFilter(event.target.value)}><option value="all">Todas</option>{subcategoryOptions.map((subcategory) => <option key={`${subcategory.type}-${subcategory.id}`} value={subcategory.id}>{subcategory.name}</option>)}</select></div>
+        <div><label className="label" htmlFor="filter-source">Fuente</label><select id="filter-source" className="field" value={sourceFilter} onChange={(event) => updateFilters({ sourceId: event.target.value })}><option value="all">Todas las cuentas</option><option value="common">Cuentas comunes</option><option value="personal">Cuentas personales</option>{allowedSources.map((source) => <option key={source.id} value={String(source.id)}>{source.name}</option>)}</select></div>
+        <div><label className="label" htmlFor="filter-from">Desde</label><input id="filter-from" type="date" className="field" value={from} max={to || undefined} onChange={(event) => updateFilters({ from: event.target.value })} /></div>
+        <div><label className="label" htmlFor="filter-to">Hasta</label><input id="filter-to" type="date" className="field" value={to} min={from || undefined} onChange={(event) => updateFilters({ to: event.target.value })} /></div>
+        <div><label className="label" htmlFor="filter-category">Categoría</label><select id="filter-category" className="field" value={categoryFilter} onChange={(event) => updateFilters({ categoryId: event.target.value, subcategoryId: 'all' })}><option value="all">Todas</option>{CATEGORIES.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
+        <div><label className="label" htmlFor="filter-subcategory">Subcategoría</label><select id="filter-subcategory" className="field" value={subcategoryFilter} onChange={(event) => updateFilters({ subcategoryId: event.target.value })}><option value="all">Todas</option>{subcategoryOptions.map((subcategory) => <option key={`${subcategory.type}-${subcategory.id}`} value={subcategory.id}>{subcategory.name}</option>)}</select></div>
+        {filtersActive && <div className="sm:col-span-2 lg:col-span-5"><button type="button" onClick={() => setOperationsFilters(defaultOperationsFilters())} className="text-sm font-bold text-moss">Restablecer filtros</button></div>}
       </section>}
 
-      <div className="mb-3 flex items-center justify-between px-1 text-sm text-black/45"><span>{filtered.length} {filtered.length === 1 ? 'operación' : 'operaciones'}</span><span>{from === initialRange.from && to === initialRange.to ? 'Mes actual' : 'Periodo personalizado'}</span></div>
+      <div className="mb-3 flex items-center justify-between px-1 text-sm text-black/45"><span>{filtered.length} {filtered.length === 1 ? 'operación' : 'operaciones'}</span><span>{from === monthRange.from && to === monthRange.to ? 'Mes actual' : 'Periodo personalizado'}</span></div>
 
-      <section className="space-y-3 md:hidden">
+      <section className={`md:hidden ${detailed ? 'space-y-3' : 'space-y-2'}`}>
         {filtered.map((operation) => {
           const chosen = selectedIds.has(String(operation.id))
-          return <button type="button" key={operation.id} {...rowEvents(operation)} className={`card flex w-full touch-manipulation select-none items-center gap-3 p-4 text-left transition ${chosen ? 'border-moss bg-moss/5 ring-2 ring-moss/20' : ''}`}>
-            {selectionMode && isOwned(operation) ? <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 ${chosen ? 'border-moss bg-moss text-white' : 'border-black/15'}`}>{chosen && <Check size={16} />}</span> : <TypeIcon operation={operation} />}
-            <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate font-bold">{operation.description || subcategoryName(operation.category, operation.subcategory)}</span>{operation.is_one_off && <OneOffChip />}</span><span className="mt-0.5 block truncate text-xs text-black/45">{dateFormatter.format(new Date(`${dateValue(operation.date)}T12:00:00`))} · {sourceMap.get(String(operation.source_id)) ?? 'Cuenta'} · {userMap.get(String(operation.created_by)) ?? 'Otro usuario'}</span></span>
-            <span className={`shrink-0 font-display text-base font-extrabold ${operation.type === 'income' ? 'text-moss' : operation.type === 'expense' ? 'text-coral' : 'text-blue-700'}`}>{operation.type === 'income' ? '+' : operation.type === 'expense' ? '−' : ''}{money.format(operation.amount)}</span>
+          const isTransfer = operation.type === 'transfer'
+          const sourceName = sourceMap.get(String(operation.source_id)) ?? 'Cuenta'
+          const destinationName = operation.destination_source_id == null ? undefined : sourceMap.get(String(operation.destination_source_id)) ?? 'Cuenta'
+          const sourceBalance = balanceAfter(operation, operation.source_id)
+          const destinationBalance = balanceAfter(operation, operation.destination_source_id)
+          return <button type="button" key={operation.id} {...rowEvents(operation)} className={`flex w-full touch-manipulation select-none flex-col rounded-[1.25rem] border border-black/[0.06] bg-white text-left shadow-card transition ${detailed ? 'px-4 py-3.5' : 'px-3.5 py-2.5'} ${chosen ? 'border-moss bg-moss/5 ring-2 ring-moss/20' : ''}`}>
+            <span className="flex w-full items-center gap-3">
+              {selectionMode && isOwned(operation) ? <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 ${chosen ? 'border-moss bg-moss text-white' : 'border-black/15'}`}>{chosen && <Check size={16} />}</span> : <TypeIcon operation={operation} small={!detailed} />}
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5"><span className="truncate font-bold">{operation.description || subcategoryName(operation.category, operation.subcategory)}</span>{operation.is_one_off && <OneOffChip />}</span>
+                  <span className={`shrink-0 font-display text-base font-extrabold tabular-nums ${amountColor(operation)}`}>{amountSign(operation)}{money.format(operation.amount)}</span>
+                </span>
+                <span className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-black/45">
+                  <span className="min-w-0 flex-1 truncate">{dateFormatter.format(new Date(`${dateValue(operation.date)}T12:00:00`))} · {isTransfer ? `${sourceName} → ${destinationName ?? 'Cuenta'}` : sourceName}</span>
+                  {detailed && !isTransfer && sourceBalance != null && <span className="shrink-0 tabular-nums">{money.format(sourceBalance)}</span>}
+                </span>
+                {detailed && <span className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-black/45"><UserRound size={12} className="shrink-0" /><span className="truncate">{userMap.get(String(operation.created_by)) ?? 'Otro usuario'}</span></span>}
+              </span>
+            </span>
+            {detailed && isTransfer && (sourceBalance != null || destinationBalance != null) && <span className="mt-2.5 grid w-full grid-cols-2 gap-3 border-t border-black/[0.06] pt-2 text-xs text-black/45">
+              <span className="min-w-0"><span className="block truncate">{sourceName}</span><span className="block font-semibold tabular-nums text-black/60">{sourceBalance == null ? '—' : money.format(sourceBalance)}</span></span>
+              <span className="min-w-0 text-right"><span className="block truncate">{destinationName}</span><span className="block font-semibold tabular-nums text-black/60">{destinationBalance == null ? '—' : money.format(destinationBalance)}</span></span>
+            </span>}
           </button>
         })}
       </section>
 
       <section className="card hidden overflow-hidden md:block">
-        <table className="w-full border-collapse text-left"><thead><tr className="border-b border-black/[0.06] text-xs uppercase tracking-wider text-black/40"><th className="px-5 py-4">Tipo</th><th className="px-4 py-4">Fecha</th><th className="px-4 py-4">Cuenta</th><th className="px-4 py-4">Categoría</th><th className="px-4 py-4">Descripción</th><th className="px-5 py-4 text-right">Cantidad</th></tr></thead><tbody>{filtered.map((operation) => {
+        <table className="w-full border-collapse text-left"><thead><tr className="border-b border-black/[0.06] text-xs uppercase tracking-wider text-black/40"><th className="px-5 py-4">Tipo</th><th className="px-4 py-4">Fecha</th><th className="px-4 py-4">Cuenta</th><th className="px-4 py-4">Categoría</th><th className="px-4 py-4">Descripción</th><th className="px-5 py-4 text-right">Cantidad</th>{detailed && <th className="px-5 py-4 text-right">Saldo</th>}</tr></thead><tbody>{filtered.map((operation) => {
           const chosen = selectedIds.has(String(operation.id))
-          return <tr key={operation.id} {...rowEvents(operation)} className={`cursor-pointer select-none border-b border-black/[0.05] transition last:border-0 hover:bg-black/[0.02] ${chosen ? 'bg-moss/10' : ''}`}><td className="px-5 py-4"><span className="flex items-center gap-3"><TypeIcon operation={operation} /><span className="font-semibold">{TYPE_LABELS[operation.type]}</span></span></td><td className="whitespace-nowrap px-4 py-4 text-sm">{dateFormatter.format(new Date(`${dateValue(operation.date)}T12:00:00`))}</td><td className="px-4 py-4 text-sm">{sourceMap.get(String(operation.source_id))}</td><td className="px-4 py-4 text-sm">{categoryName(operation.category)}<span className="block text-xs text-black/40">{subcategoryName(operation.category, operation.subcategory)}</span></td><td className="max-w-[16rem] px-4 py-4 text-sm"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate">{operation.description || '—'}</span>{operation.is_one_off && <OneOffChip />}</span></td><td className={`whitespace-nowrap px-5 py-4 text-right font-display font-extrabold ${operation.type === 'income' ? 'text-moss' : operation.type === 'expense' ? 'text-coral' : 'text-blue-700'}`}>{operation.type === 'income' ? '+' : operation.type === 'expense' ? '−' : ''}{money.format(operation.amount)}</td></tr>
+          const isTransfer = operation.type === 'transfer'
+          const sourceBalance = balanceAfter(operation, operation.source_id)
+          const destinationBalance = balanceAfter(operation, operation.destination_source_id)
+          const cell = detailed ? 'py-4' : 'py-2.5'
+          return <tr key={operation.id} {...rowEvents(operation)} className={`cursor-pointer select-none border-b border-black/[0.05] transition last:border-0 hover:bg-black/[0.02] ${chosen ? 'bg-moss/10' : ''}`}><td className={`px-5 ${cell}`}><span className="flex items-center gap-3"><TypeIcon operation={operation} small={!detailed} /><span className="font-semibold">{TYPE_LABELS[operation.type]}</span></span></td><td className={`whitespace-nowrap px-4 ${cell} text-sm`}>{dateFormatter.format(new Date(`${dateValue(operation.date)}T12:00:00`))}</td><td className={`px-4 ${cell} text-sm`}>{sourceMap.get(String(operation.source_id))}{isTransfer && <span className="block text-xs text-black/40">→ {sourceMap.get(String(operation.destination_source_id))}</span>}</td><td className={`px-4 ${cell} text-sm`}>{categoryName(operation.category)}<span className="block text-xs text-black/40">{subcategoryName(operation.category, operation.subcategory)}</span></td><td className={`max-w-[16rem] px-4 ${cell} text-sm`}><span className="flex min-w-0 items-center gap-1.5"><span className="truncate">{operation.description || '—'}</span>{operation.is_one_off && <OneOffChip />}</span></td><td className={`whitespace-nowrap px-5 ${cell} text-right font-display font-extrabold tabular-nums ${amountColor(operation)}`}>{amountSign(operation)}{money.format(operation.amount)}</td>{detailed && <td className={`whitespace-nowrap px-5 ${cell} text-right text-sm tabular-nums text-black/45`}>{sourceBalance == null ? '—' : money.format(sourceBalance)}{isTransfer && <span className="block text-xs">→ {destinationBalance == null ? '—' : money.format(destinationBalance)}</span>}</td>}</tr>
         })}</tbody></table>
       </section>
 

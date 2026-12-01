@@ -71,11 +71,25 @@ export interface RecurrentOperation {
   frequency: RecurrentFrequency
   start_date: string
   is_active: boolean
-  /** Last day the database registered this operation automatically (managed by the database). */
+  /** Last day this operation was registered, by the app (first one) or the database (managed by the database). */
   last_run_date?: string | null
+  /**
+   * Last day this version applies. Editing a recurrent operation closes the current version
+   * (inactive, with end_date) and creates a new one; old versions only describe the past.
+   */
+  end_date?: string | null
 }
 
-export type RecurrentOperationDraft = Omit<RecurrentOperation, 'id' | 'last_run_date'>
+export type RecurrentOperationDraft = Omit<RecurrentOperation, 'id' | 'last_run_date' | 'end_date'>
+
+/** Fields that can be changed when editing a recurrent operation. */
+export interface RecurrentOperationChanges {
+  amount: number
+  source_id: string
+  destination_source_id?: string
+  /** "YYYY-MM-DD" of the next charge; also the new anchor of the schedule. */
+  next_date: string
+}
 
 export interface UserSettings {
   user_id: string
@@ -96,5 +110,16 @@ export interface OperationFilters {
   sourceId?: string
   categoryId?: string
 }
+
+/** Filters chosen in the operations history; kept in memory while the app is open. */
+export interface OperationsViewFilters {
+  sourceId: string
+  from: string
+  to: string
+  categoryId: string
+  subcategoryId: string
+}
+
+export type OperationsDisplayMode = 'detailed' | 'compact'
 
 export type AppView = 'selector' | 'form' | 'dashboard' | 'operations' | 'settings'
