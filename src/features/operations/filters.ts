@@ -14,5 +14,5 @@ export function currentMonthRange() {
 
 /** Filters of the operations history when nothing has been chosen yet: every account, current month. */
 export function defaultOperationsFilters(): OperationsViewFilters {
-  return { sourceId: 'all', categoryId: 'all', subcategoryId: 'all', ...currentMonthRange() }
+  return { type: 'all', sourceId: 'all', categoryId: 'all', subcategoryId: 'all', ...currentMonthRange() }
 }

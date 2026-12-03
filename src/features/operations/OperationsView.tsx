@@ -15,10 +15,10 @@ import {
   X,
 } from 'lucide-react'
 import { Modal } from '../../components/Modal'
-import { CATEGORIES } from '../../data/categories'
+import { CATEGORIES, SELECTABLE_CATEGORIES, TRANSFER_CATEGORY_ID, TRANSFER_SUBCATEGORY_ID } from '../../data/categories'
 import { useApp } from '../../hooks/useApp'
 import { useBackHandler } from '../../hooks/useBackHandler'
-import { isAllowedSource, supportsOperationType, type Operation, type OperationsViewFilters, type RecurrentFrequency, type RecurrentOperation, type Source } from '../../types'
+import { isAllowedSource, supportsOperationType, type Operation, type OperationType, type Subcategory, type OperationsViewFilters, type RecurrentFrequency, type RecurrentOperation, type Source } from '../../types'
 import { nextOccurrence } from '../../utils/recurrence'
 import { currentMonthRange, defaultOperationsFilters } from './filters'
 
@@ -80,8 +80,19 @@ function balancesAfterOperations(operations: Operation[], sources: Source[]) {
 }
 
 function sameFilters(a: OperationsViewFilters, b: OperationsViewFilters) {
-  return a.sourceId === b.sourceId && a.from === b.from && a.to === b.to
+  return a.type === b.type && a.sourceId === b.sourceId && a.from === b.from && a.to === b.to
     && a.categoryId === b.categoryId && a.subcategoryId === b.subcategoryId
+}
+
+const TYPE_FILTER_LABELS = { all: 'Todos', income: 'Ingresos', expense: 'Gastos', transfer: 'Movimientos' }
+/** Separates category and subcategory in the values of the grouped subcategory filter. */
+const SUBCATEGORY_VALUE_SEPARATOR = '::'
+
+/** Whether a subcategory can appear on operations of the type chosen in the filter. */
+function subcategoryMatchesType(subcategory: Subcategory, type: 'all' | OperationType) {
+  if (type === 'all') return true
+  if (type === 'transfer') return subcategory.type === 'transfer'
+  return subcategory.type === type || subcategory.type === 'both'
 }
 
 function categoryName(id: string) {
@@ -153,8 +164,8 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
     amount: numericAmount,
     source_id: sourceId,
     destination_source_id: isTransfer ? destinationId : undefined,
-    category: isTransfer ? operation.category : category,
-    subcategory: isTransfer || !subcategory ? undefined : subcategory,
+    category: isTransfer ? TRANSFER_CATEGORY_ID : category,
+    subcategory: isTransfer ? TRANSFER_SUBCATEGORY_ID : subcategory || undefined,
     description: description.trim(),
     frequency,
     // This operation is the first occurrence: it is already registered on its date.
@@ -186,8 +197,8 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
         source_id: sourceId,
         destination_source_id: isTransfer ? destinationId : undefined,
         date: new Date(`${date}T12:00:00`).toISOString(),
-        category: operation.type === 'transfer' ? operation.category : category,
-        subcategory: operation.type === 'transfer' || !subcategory ? undefined : subcategory,
+        category: isTransfer ? TRANSFER_CATEGORY_ID : category,
+        subcategory: isTransfer ? TRANSFER_SUBCATEGORY_ID : subcategory || undefined,
         description: description.trim() || undefined,
         // A recurrent operation is by definition not a one-off.
         is_one_off: isTransfer || isRecurring ? false : isOneOff,
@@ -220,10 +231,10 @@ function EditOperationDialog({ operation, onClose }: { operation: Operation; onC
         {isTransfer && <div><label className="label" htmlFor="edit-destination">Cuenta destino</label><select id="edit-destination" className="field" value={destinationId} onChange={(event) => setDestinationId(event.target.value)}>{sources.filter((source) => String(source.id) !== sourceId).map((source) => <option key={source.id} value={String(source.id)}>{source.name}</option>)}</select></div>}
       </div>
       <div><label className="label" htmlFor="edit-date">Fecha</label><input id="edit-date" type="date" className="field" required value={date} onChange={(event) => setDate(event.target.value)} /></div>
-      <div className="grid grid-cols-2 gap-3">
-        <div><label className="label" htmlFor="edit-category">Categoría</label><select id="edit-category" className="field" disabled={operation.type === 'transfer'} value={category} onChange={(event) => { setCategory(event.target.value); setSubcategory('') }}>{CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
-        <div><label className="label" htmlFor="edit-subcategory">Subcategoría</label><select id="edit-subcategory" className="field" disabled={operation.type === 'transfer' || !availableSubcategories.length} value={subcategory} onChange={(event) => setSubcategory(event.target.value)}><option value="">Ninguna</option>{availableSubcategories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
-      </div>
+      {!isTransfer && <div className="grid grid-cols-2 gap-3">
+        <div><label className="label" htmlFor="edit-category">Categoría</label><select id="edit-category" className="field" value={category} onChange={(event) => { setCategory(event.target.value); setSubcategory('') }}>{SELECTABLE_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+        <div><label className="label" htmlFor="edit-subcategory">Subcategoría</label><select id="edit-subcategory" className="field" disabled={!availableSubcategories.length} value={subcategory} onChange={(event) => setSubcategory(event.target.value)}><option value="">Ninguna</option>{availableSubcategories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+      </div>}
       {!isTransfer && !isRecurring && <div className="rounded-2xl border border-black/[0.08] bg-white p-4">
           <label className="flex cursor-pointer items-center justify-between gap-4" htmlFor="edit-is-one-off">
             <span><span className="block font-semibold">{operation.type === 'expense' ? 'Gasto puntual' : 'Ingreso puntual'}</span><span className="block text-xs text-black/45">No cuenta en la previsión</span></span>
@@ -265,7 +276,7 @@ export function OperationsView() {
     operationsFilters, setOperationsFilters, operationsDisplay, setOperationsDisplay,
   } = useApp()
   const monthRange = useMemo(currentMonthRange, [])
-  const { sourceId: sourceFilter, from, to, categoryId: categoryFilter, subcategoryId: subcategoryFilter } = operationsFilters
+  const { type: typeFilter, sourceId: sourceFilter, from, to, categoryId: categoryFilter, subcategoryId: subcategoryFilter } = operationsFilters
   const updateFilters = (changes: Partial<OperationsViewFilters>) => setOperationsFilters((current) => ({ ...current, ...changes }))
   const filtersActive = !sameFilters(operationsFilters, defaultOperationsFilters())
   const detailed = operationsDisplay === 'detailed'
@@ -291,10 +302,26 @@ export function OperationsView() {
     sourceId == null ? undefined : balancesAfter.get(String(operation.id))?.get(String(sourceId))
   )
 
-  const subcategoryOptions = useMemo(() => {
-    if (categoryFilter === 'all') return CATEGORIES.flatMap((category) => category.subcategories)
-    return CATEGORIES.find((category) => category.id === categoryFilter)?.subcategories ?? []
-  }, [categoryFilter])
+  // Subcategories grouped by category, limited to the chosen category and operation type.
+  const subcategoryGroups = useMemo(() => CATEGORIES
+    .filter((category) => categoryFilter === 'all' || category.id === categoryFilter)
+    .map((category) => ({ category, subcategories: category.subcategories.filter((item) => subcategoryMatchesType(item, typeFilter)) }))
+    .filter((group) => group.subcategories.length > 0), [categoryFilter, typeFilter])
+  const subcategoryValue = subcategoryFilter === 'all' || subcategoryFilter === 'none'
+    ? subcategoryFilter
+    : `${categoryFilter}${SUBCATEGORY_VALUE_SEPARATOR}${subcategoryFilter}`
+  const changeSubcategory = (value: string) => {
+    // A subcategory picked from the grouped list also selects its category.
+    const [categoryId, subcategoryId] = value.split(SUBCATEGORY_VALUE_SEPARATOR)
+    if (subcategoryId === undefined) updateFilters({ subcategoryId: value })
+    else updateFilters({ categoryId, subcategoryId })
+  }
+  const changeType = (type: 'all' | OperationType) => {
+    const current = CATEGORIES.find((category) => category.id === categoryFilter)
+      ?.subcategories.find((item) => item.id === subcategoryFilter)
+    // Drop a chosen subcategory that cannot appear on the new type.
+    updateFilters(current && !subcategoryMatchesType(current, type) ? { type, subcategoryId: 'all' } : { type })
+  }
 
   const filtered = useMemo(() => {
     const sourceIds = sourceFilter === 'all'
@@ -309,12 +336,14 @@ export function OperationsView() {
       const touchesSource = sourceIds.has(String(operation.source_id))
         || (operation.destination_source_id != null && sourceIds.has(String(operation.destination_source_id)))
       return touchesSource
+        && (typeFilter === 'all' || operation.type === typeFilter)
         && (!from || operationDate >= from)
         && (!to || operationDate <= to)
         && (categoryFilter === 'all' || operation.category === categoryFilter)
-        && (subcategoryFilter === 'all' || operation.subcategory === subcategoryFilter)
+        && (subcategoryFilter === 'all'
+          || (subcategoryFilter === 'none' ? !operation.subcategory : operation.subcategory === subcategoryFilter))
     }).sort((a, b) => compareOperations(b, a))
-  }, [allowedSources, categoryFilter, commonSources, from, operations, personalSources, sourceFilter, subcategoryFilter, to])
+  }, [allowedSources, categoryFilter, commonSources, from, operations, personalSources, sourceFilter, subcategoryFilter, to, typeFilter])
 
   const combinationTotal = useMemo(() => selected.reduce((sum, operation) => (
     sum + (operation.type === 'income' ? operation.amount : -operation.amount)
@@ -416,13 +445,22 @@ export function OperationsView() {
         <button type="button" onClick={() => setShowFilters((current) => !current)} className={`relative flex h-11 items-center gap-2 rounded-2xl px-4 text-sm font-bold ${showFilters ? 'bg-ink text-white' : 'bg-white shadow-card'}`} aria-label="Filtros"><Filter size={18} /><span className="hidden sm:inline">Filtros</span>{filtersActive && <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-coral" />}</button>
       </header>
 
-      {showFilters && <section className="card mb-5 grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-5">
+      {showFilters && <section className="card mb-5 grid gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div><label className="label" htmlFor="filter-type">Tipo</label><select id="filter-type" className="field" value={typeFilter} onChange={(event) => changeType(event.target.value as 'all' | OperationType)}>{(Object.keys(TYPE_FILTER_LABELS) as Array<keyof typeof TYPE_FILTER_LABELS>).map((type) => <option key={type} value={type}>{TYPE_FILTER_LABELS[type]}</option>)}</select></div>
         <div><label className="label" htmlFor="filter-source">Fuente</label><select id="filter-source" className="field" value={sourceFilter} onChange={(event) => updateFilters({ sourceId: event.target.value })}><option value="all">Todas las cuentas</option><option value="common">Cuentas comunes</option><option value="personal">Cuentas personales</option>{allowedSources.map((source) => <option key={source.id} value={String(source.id)}>{source.name}</option>)}</select></div>
         <div><label className="label" htmlFor="filter-from">Desde</label><input id="filter-from" type="date" className="field" value={from} max={to || undefined} onChange={(event) => updateFilters({ from: event.target.value })} /></div>
         <div><label className="label" htmlFor="filter-to">Hasta</label><input id="filter-to" type="date" className="field" value={to} min={from || undefined} onChange={(event) => updateFilters({ to: event.target.value })} /></div>
         <div><label className="label" htmlFor="filter-category">Categoría</label><select id="filter-category" className="field" value={categoryFilter} onChange={(event) => updateFilters({ categoryId: event.target.value, subcategoryId: 'all' })}><option value="all">Todas</option>{CATEGORIES.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div>
-        <div><label className="label" htmlFor="filter-subcategory">Subcategoría</label><select id="filter-subcategory" className="field" value={subcategoryFilter} onChange={(event) => updateFilters({ subcategoryId: event.target.value })}><option value="all">Todas</option>{subcategoryOptions.map((subcategory) => <option key={`${subcategory.type}-${subcategory.id}`} value={subcategory.id}>{subcategory.name}</option>)}</select></div>
-        {filtersActive && <div className="sm:col-span-2 lg:col-span-5"><button type="button" onClick={() => setOperationsFilters(defaultOperationsFilters())} className="text-sm font-bold text-moss">Restablecer filtros</button></div>}
+        <div><label className="label" htmlFor="filter-subcategory">Subcategoría</label><select id="filter-subcategory" className="field" value={subcategoryValue} onChange={(event) => changeSubcategory(event.target.value)}>
+          <option value="all">Todas</option>
+          <option value="none">Sin subcategoría</option>
+          {subcategoryGroups.map(({ category, subcategories }) => {
+            const options = subcategories.map((subcategory) => <option key={`${category.id}-${subcategory.id}`} value={`${category.id}${SUBCATEGORY_VALUE_SEPARATOR}${subcategory.id}`}>{subcategory.name}</option>)
+            // With every category listed, the subcategories are grouped under their category name.
+            return categoryFilter === 'all' ? <optgroup key={category.id} label={category.name}>{options}</optgroup> : options
+          })}
+        </select></div>
+        {filtersActive && <div className="sm:col-span-2 lg:col-span-3"><button type="button" onClick={() => setOperationsFilters(defaultOperationsFilters())} className="text-sm font-bold text-moss">Restablecer filtros</button></div>}
       </section>}
 
       <div className="mb-3 flex items-center justify-between px-1 text-sm text-black/45"><span>{filtered.length} {filtered.length === 1 ? 'operación' : 'operaciones'}</span><span>{from === monthRange.from && to === monthRange.to ? 'Mes actual' : 'Periodo personalizado'}</span></div>

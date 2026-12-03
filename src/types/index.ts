@@ -16,7 +16,8 @@ export function isAllowedSource(source: Source, userId: string | null): boolean 
 }
 
 export type FinancialOperationType = Exclude<OperationType, 'transfer'>
-export type SubcategoryType = FinancialOperationType | 'both'
+/** 'transfer' is reserved for the fixed subcategory of transfers between accounts. */
+export type SubcategoryType = FinancialOperationType | 'both' | 'transfer'
 
 export interface Subcategory {
   id: string
@@ -113,10 +114,12 @@ export interface OperationFilters {
 
 /** Filters chosen in the operations history; kept in memory while the app is open. */
 export interface OperationsViewFilters {
+  type: 'all' | OperationType
   sourceId: string
   from: string
   to: string
   categoryId: string
+  /** 'all', 'none' (operations without subcategory) or a subcategory id. */
   subcategoryId: string
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, CalendarDays, Check, LoaderCircle } from 'lucide-react'
-import { CATEGORIES } from '../../data/categories'
+import { CATEGORIES, SELECTABLE_CATEGORIES, TRANSFER_CATEGORY_ID, TRANSFER_SUBCATEGORY_ID } from '../../data/categories'
 import { useApp } from '../../hooks/useApp'
 import { isAllowedSource, supportsOperationType, type OperationDraft, type RecurrentFrequency, type RecurrentOperationDraft } from '../../types'
 
@@ -103,8 +103,8 @@ export function OperationForm() {
         amount: numericAmount,
         source_id: sourceId,
         destination_source_id: type === 'transfer' ? destinationId : undefined,
-        category: type === 'transfer' ? 'desconocido' : categoryId,
-        subcategory: type !== 'transfer' && subcategoryId ? subcategoryId : undefined,
+        category: type === 'transfer' ? TRANSFER_CATEGORY_ID : categoryId,
+        subcategory: type === 'transfer' ? TRANSFER_SUBCATEGORY_ID : subcategoryId || undefined,
         date: new Date(`${date}T12:00:00`).toISOString(),
         description: description.trim() || undefined,
         created_by: (isShared ? responsible : userId) || responsible || '',
@@ -199,8 +199,9 @@ export function OperationForm() {
             </select>
           </div>}
 
-          <div><label className="label" htmlFor="category">Categoría</label><select id="category" className="field" disabled={type === 'transfer'} value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setSubcategoryId('') }}>{CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
-          <div><label className="label" htmlFor="subcategory">Subcategoría</label><select id="subcategory" className="field" disabled={type === 'transfer' || !subcategories.length} value={subcategoryId} onChange={(e) => setSubcategoryId(e.target.value)}><option value="">Sin subcategoría</option>{subcategories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+          {/* Transfers always get MOVIMIENTO · entre cuentas, so they have no category selectors. */}
+          {type !== 'transfer' && <><div><label className="label" htmlFor="category">Categoría</label><select id="category" className="field" value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setSubcategoryId('') }}>{SELECTABLE_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+          <div><label className="label" htmlFor="subcategory">Subcategoría</label><select id="subcategory" className="field" disabled={!subcategories.length} value={subcategoryId} onChange={(e) => setSubcategoryId(e.target.value)}><option value="">Sin subcategoría</option>{subcategories.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div></>}
 
           <div><label className="label" htmlFor="date">Fecha</label><div className="relative"><CalendarDays className="pointer-events-none absolute left-4 top-3.5 text-black/35" size={19} /><input id="date" type="date" className="field pl-11" required value={date} onChange={(e) => setDate(e.target.value)} /></div></div>
           {isShared && <div><label className="label" htmlFor="responsible">Responsable</label><select id="responsible" className="field" required value={responsible} onChange={(e) => setResponsible(e.target.value)}><option value="" disabled>Seleccionar…</option>{users.map((user) => <option key={user.id} value={idValue(user.id)}>{user.name}</option>)}</select></div>}
